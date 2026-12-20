@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+import os
+from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from agents import AgentAnalysisResponse, run_agent_pipeline
@@ -27,23 +32,44 @@ from schemas import (
     SimulationConfig,
 )
 
+# Load backend/.env if present (never committed)
+load_dotenv(Path(__file__).resolve().parent / ".env")
+logger = logging.getLogger("contagionx")
+
 app = FastAPI(
     title="ContagionX API",
-    description="AI-Powered Systemic Financial Risk Digital Twin (Lean 5-Hour Sprint Edition)",
+    description="Systemic Financial Risk Digital Twin & Crisis Containment Engine",
     version="1.0.0",
 )
 
+# Strictly restrict CORS origins to ALLOWED_ORIGINS (never ["*"] with credentials)
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+ALLOWED_ORIGINS = [
+    o.strip() for o in _raw_origins.split(",") if o.strip() and o.strip() != "*"
+] or ["http://localhost:5173"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "*",
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.exception_handler(ValueError)
+async def value_error_handler(_request: Request, exc: ValueError) -> JSONResponse:
+    logger.warning("Validation/value error: %s", exc)
+    return JSONResponse(status_code=400, content={"detail": "Invalid simulation input parameters."})
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled server exception: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error while executing simulation."},
+    )
 
 
 class NetworkStore:
@@ -75,26 +101,26 @@ class SimulateRequest(BaseModel):
 
 class CompareRequest(BaseModel):
     shock_spec: ShockSpec
-    policies: list[InterventionSpec]
+    policies: list[InterventionSpec] = Field(min_length=1, max_length=10)
     config: Optional[SimulationConfig] = None
 
 
 class OptimizeRequest(BaseModel):
     shock_spec: ShockSpec
-    budget: float = Field(default=50.0, gt=0.0, le=1000.0)
+    budget: float = Field(default=50.0, ge=0.0, le=2000.0)
     config: Optional[SimulationConfig] = None
 
 
 class MonteCarloRequest(BaseModel):
     shock_spec: Optional[ShockSpec] = None
-    n_runs: int = Field(default=200, ge=20, le=500)
-    seed: int = 42
+    n_runs: int = Field(default=200, ge=10, le=1000)
+    seed: int = Field(default=42, ge=0, le=10_000_000)
 
 
 class AgentAnalyzeRequest(BaseModel):
-    prompt: Optional[str] = None
-    run_id: Optional[str] = None
-    budget: float = Field(default=50.0, gt=0.0, le=1000.0)
+    prompt: Optional[str] = Field(default=None, min_length=1, max_length=1000)
+    run_id: Optional[str] = Field(default=None, max_length=64)
+    budget: float = Field(default=50.0, ge=0.0, le=2000.0)
 
 
 # ---------- 7 Core REST Endpoints ----------

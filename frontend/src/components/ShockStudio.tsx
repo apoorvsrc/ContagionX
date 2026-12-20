@@ -1,36 +1,20 @@
 import { useState } from "react";
-import {
-  Zap,
-  Sparkles,
-  Sliders,
-  Flame,
-  Loader2,
-  AlertOctagon,
-} from "lucide-react";
-import type {
-  FinancialNetwork,
-  PresetEntry,
-  ShockItem,
-  ShockSpec,
-} from "../types";
+import { Loader2, Play, Send } from "lucide-react";
+import type { FinancialNetwork, ShockItem, ShockSpec } from "../types";
 
 interface ShockStudioProps {
   network: FinancialNetwork;
-  presets: Record<string, PresetEntry>;
   selectedNodeId: string | null;
   isLoading: boolean;
   onRunSimulation: (spec: ShockSpec) => void;
-  onSelectPreset: (preset: PresetEntry) => void;
   onRunPrompt: (prompt: string) => void;
 }
 
 export function ShockStudio({
   network,
-  presets,
   selectedNodeId,
   isLoading,
   onRunSimulation,
-  onSelectPreset,
   onRunPrompt,
 }: ShockStudioProps) {
   const [rateBps, setRateBps] = useState<number>(300);
@@ -38,7 +22,7 @@ export function ShockStudio({
   const [depositRunPct, setDepositRunPct] = useState<number>(40);
   const [fundingFreezePct, setFundingFreezePct] = useState<number>(0);
   const [nlPrompt, setNlPrompt] = useState<string>(
-    "Simulate a 300 bps rate hike + 40% uninsured deposit run on Silicon Coast Bank and regional banks"
+    "300 bps rate hike + 40% uninsured deposit run on Silicon Coast Bank and regional banks"
   );
 
   const selectedInst = selectedNodeId
@@ -83,7 +67,7 @@ export function ShockStudio({
       });
     }
     return {
-      name: `Custom Stress (+${rateBps}bps / ${depositRunPct}% Run)`,
+      name: `Custom Stress (+${rateBps} bps / ${depositRunPct}% Run)`,
       shocks:
         shocks.length > 0
           ? shocks
@@ -105,7 +89,7 @@ export function ShockStudio({
           target_ids: [selectedInst.id],
           magnitude: type === "NODE_DEFAULT" ? 1.0 : 0.5,
           trigger_round: 0,
-          description: `Direct click-to-shock on ${selectedInst.id}`,
+          description: `Direct node shock on ${selectedInst.id}`,
         },
       ],
       seed: 42,
@@ -113,80 +97,45 @@ export function ShockStudio({
   };
 
   return (
-    <div className="flex flex-col gap-3.5 rounded-2xl border border-slate-800/90 bg-[#0b1120] p-4 shadow-xl">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-rose-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Shock Studio &amp; Crisis Presets
-          </h2>
+    <aside className="flex flex-col h-full bg-[#FFFFFF] border-r border-[#E2E6EC] overflow-y-auto">
+      {/* Section 1: Natural Language Scenario Query */}
+      <div className="p-4 border-b border-[#E2E6EC]">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
+          Scenario Query
         </div>
-        {selectedInst && (
-          <div className="flex items-center gap-1.5">
-            <button
-              disabled={isLoading}
-              onClick={() => triggerNodeShock("NODE_DEFAULT")}
-              className="flex items-center gap-1 px-2 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[10px] font-semibold cursor-pointer"
-            >
-              <AlertOctagon className="w-3 h-3" /> Default {selectedInst.id}
-            </button>
-            <button
-              disabled={isLoading}
-              onClick={() => triggerNodeShock("DEPOSIT_RUN")}
-              className="flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-[10px] font-semibold cursor-pointer"
-            >
-              <Flame className="w-3 h-3" /> 50% Run {selectedInst.id}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Natural Language Prompt Bar */}
-      <div className="flex gap-2">
-        <input
-          type="text"
+        <textarea
+          rows={3}
           value={nlPrompt}
           onChange={(e) => setNlPrompt(e.target.value)}
-          placeholder="Describe a stress scenario in plain English..."
-          className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+          placeholder="Describe macro or institution stress..."
+          className="w-full rounded-md bg-[#F7F8FA] border border-[#E2E6EC] px-2.5 py-2 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#2563EB] resize-none"
         />
         <button
           disabled={isLoading || !nlPrompt.trim()}
           onClick={() => onRunPrompt(nlPrompt)}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 disabled:opacity-50 text-white font-semibold text-xs whitespace-nowrap cursor-pointer"
+          className="mt-2 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-[#FFFFFF] font-medium text-xs transition cursor-pointer"
         >
           {isLoading ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
-            <Sparkles className="w-3.5 h-3.5" />
+            <Send className="w-3.5 h-3.5" />
           )}
-          AI Scenario
+          Translate &amp; Analyze
         </button>
       </div>
 
-      {/* 3 Calibrated Showcase Presets */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-        {Object.values(presets).map((preset) => (
-          <button
-            key={preset.id}
-            disabled={isLoading}
-            onClick={() => onSelectPreset(preset)}
-            className="text-left p-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-sky-500/50 transition cursor-pointer"
-          >
-            <div className="text-xs font-semibold text-slate-100">{preset.label}</div>
-            <div className="text-[10px] text-slate-400 line-clamp-2 mt-0.5">
-              {preset.shock_spec.description}
-            </div>
-          </button>
-        ))}
-      </div>
+      {/* Section 2: Macro & Systemic Shock Parameters */}
+      <div className="p-4 border-b border-[#E2E6EC] flex flex-col gap-3.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+          Shock Parameters
+        </div>
 
-      {/* Macro Sliders */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80">
         <div>
-          <div className="flex justify-between text-[11px] text-slate-300 mb-1">
-            <span>Rate Hike</span>
-            <span className="font-mono text-sky-400">+{rateBps} bps</span>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-[#374151]">Interest Rate Hike</span>
+            <span className="font-mono tabular-nums font-medium text-[#111827]">
+              +{rateBps} bps
+            </span>
           </div>
           <input
             type="range"
@@ -195,14 +144,16 @@ export function ShockStudio({
             step={25}
             value={rateBps}
             onChange={(e) => setRateBps(Number(e.target.value))}
-            className="w-full accent-sky-400"
+            className="w-full"
           />
         </div>
 
         <div>
-          <div className="flex justify-between text-[11px] text-slate-300 mb-1">
-            <span>CRE/MBS Crash</span>
-            <span className="font-mono text-rose-400">-{assetCrashPct}%</span>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-[#374151]">CRE &amp; MBS Crash</span>
+            <span className="font-mono tabular-nums font-medium text-[#DC2626]">
+              -{assetCrashPct}%
+            </span>
           </div>
           <input
             type="range"
@@ -211,14 +162,16 @@ export function ShockStudio({
             step={5}
             value={assetCrashPct}
             onChange={(e) => setAssetCrashPct(Number(e.target.value))}
-            className="w-full accent-rose-400"
+            className="w-full"
           />
         </div>
 
         <div>
-          <div className="flex justify-between text-[11px] text-slate-300 mb-1">
-            <span>Deposit Run</span>
-            <span className="font-mono text-amber-400">{depositRunPct}%</span>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-[#374151]">Uninsured Deposit Run</span>
+            <span className="font-mono tabular-nums font-medium text-[#D97706]">
+              {depositRunPct}%
+            </span>
           </div>
           <input
             type="range"
@@ -227,14 +180,16 @@ export function ShockStudio({
             step={5}
             value={depositRunPct}
             onChange={(e) => setDepositRunPct(Number(e.target.value))}
-            className="w-full accent-amber-400"
+            className="w-full"
           />
         </div>
 
         <div>
-          <div className="flex justify-between text-[11px] text-slate-300 mb-1">
-            <span>Funding Freeze</span>
-            <span className="font-mono text-purple-400">{fundingFreezePct}%</span>
+          <div className="flex justify-between text-xs mb-1.5">
+            <span className="text-[#374151]">Wholesale Repo Freeze</span>
+            <span className="font-mono tabular-nums font-medium text-[#111827]">
+              {fundingFreezePct}%
+            </span>
           </div>
           <input
             type="range"
@@ -243,24 +198,59 @@ export function ShockStudio({
             step={5}
             value={fundingFreezePct}
             onChange={(e) => setFundingFreezePct(Number(e.target.value))}
-            className="w-full accent-purple-400"
+            className="w-full"
           />
         </div>
-      </div>
 
-      <div className="flex items-center justify-between pt-1">
-        <span className="text-[11px] text-slate-500">
-          Tip: Click any institution node on the graph to inspect or inject a direct default/run.
-        </span>
         <button
           disabled={isLoading}
           onClick={() => onRunSimulation(buildCustomShock())}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-200 font-semibold text-xs cursor-pointer"
+          className="mt-1 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#111827] hover:bg-[#1F2937] disabled:opacity-50 text-[#FFFFFF] font-medium text-xs transition cursor-pointer"
         >
-          <Zap className="w-3.5 h-3.5" />
-          Run Custom Simulation
+          <Play className="w-3.5 h-3.5" />
+          Run Stress Simulation
         </button>
       </div>
-    </div>
+
+      {/* Section 3: Direct Node Shock */}
+      <div className="p-4 flex flex-col gap-2.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+          Direct Node Shock
+        </div>
+        {selectedInst ? (
+          <div className="rounded-md bg-[#F7F8FA] border border-[#E2E6EC] p-2.5 flex flex-col gap-2">
+            <div>
+              <div className="text-xs font-semibold text-[#111827] truncate">
+                {selectedInst.name}
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-[#6B7280]">
+                {selectedInst.id} · {selectedInst.tier} · LR{" "}
+                {(selectedInst.leverage_ratio * 100).toFixed(1)}%
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                disabled={isLoading}
+                onClick={() => triggerNodeShock("NODE_DEFAULT")}
+                className="px-2 py-1.5 rounded border border-[#DC2626]/30 bg-[#DC2626]/8 hover:bg-[#DC2626]/15 text-[#DC2626] font-medium text-[11px] transition cursor-pointer"
+              >
+                Force Default
+              </button>
+              <button
+                disabled={isLoading}
+                onClick={() => triggerNodeShock("DEPOSIT_RUN")}
+                className="px-2 py-1.5 rounded border border-[#D97706]/30 bg-[#D97706]/8 hover:bg-[#D97706]/15 text-[#D97706] font-medium text-[11px] transition cursor-pointer"
+              >
+                50% Deposit Run
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-[#6B7280]">
+            Select any institution node on the graph canvas to inject a direct default or deposit run.
+          </p>
+        )}
+      </div>
+    </aside>
   );
 }

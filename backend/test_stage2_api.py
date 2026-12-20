@@ -119,3 +119,52 @@ def test_agents_analyze_nl_and_run_id_modes():
     by_id = r_id.json()
     assert by_id["baseline_run"]["run_id"] == run_id
     assert len(by_id["stages"]) == 4
+
+
+def test_security_cors_and_pydantic_input_bounds():
+    # CORS allows localhost:5173 and does not reflect untrusted origins
+    r_ok = client.get("/api/network", headers={"Origin": "http://localhost:5173"})
+    assert r_ok.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    r_bad = client.get("/api/network", headers={"Origin": "https://untrusted.example.com"})
+    assert r_bad.headers.get("access-control-allow-origin") is None
+
+    # Out-of-bounds Monte Carlo n_runs (> 1000) -> 422
+    assert client.post("/api/monte-carlo", json={"n_runs": 5000}).status_code == 422
+
+    # Out-of-bounds max_rounds (> 25) -> 422
+    assert (
+        client.post(
+            "/api/simulate",
+            json={"shock_spec": {"name": "x", "shocks": []}, "config": {"max_rounds": 100}},
+        ).status_code
+        == 422
+    )
+
+    # Negative budget -> 422
+    assert (
+        client.post(
+            "/api/optimize",
+            json={"shock_spec": {"name": "x", "shocks": []}, "budget": -10.0},
+        ).status_code
+        == 422
+    )
+
+    # Out-of-bounds shock magnitude -> 422
+    assert (
+        client.post(
+            "/api/simulate",
+            json={
+                "shock_spec": {
+                    "name": "bad",
+                    "shocks": [{"shock_type": "DEPOSIT_RUN", "magnitude": 9.9}],
+                }
+            },
+        ).status_code
+        == 422
+    )
+
+    # Oversized natural-language prompt (> 1000 chars) -> 422
+    assert (
+        client.post("/api/agents/analyze", json={"prompt": "a" * 1001, "budget": 50.0}).status_code
+        == 422
+    )

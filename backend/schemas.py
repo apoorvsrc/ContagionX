@@ -161,40 +161,42 @@ class FinancialNetwork(BaseModel):
 
 class ShockItem(BaseModel):
     shock_type: ShockType
-    target_ids: list[str] = Field(default_factory=list)
-    target_tiers: list[InstitutionTier] = Field(default_factory=list)
-    target_assets: list[str] = Field(default_factory=list)
+    target_ids: list[str] = Field(default_factory=list, max_length=50)
+    target_tiers: list[InstitutionTier] = Field(default_factory=list, max_length=10)
+    target_assets: list[str] = Field(default_factory=list, max_length=10)
     magnitude: float = Field(
+        ge=0.0,
+        le=1.5,
         description=(
             "Decimal rate hike for INTEREST_RATE_HIKE (0.03 = +300 bps); "
             "fraction in (0, 1] for runs, crashes, freezes, borrower defaults; 1.0 for NODE_DEFAULT."
-        )
+        ),
     )
-    trigger_round: int = Field(default=0, ge=0)
-    description: str = ""
+    trigger_round: int = Field(default=0, ge=0, le=25)
+    description: str = Field(default="", max_length=500)
 
 
 class ShockSpec(BaseModel):
-    name: str = "Custom Stress Scenario"
-    description: str = ""
-    shocks: list[ShockItem] = Field(default_factory=list)
-    seed: int = 42
+    name: str = Field(default="Custom Stress Scenario", max_length=200)
+    description: str = Field(default="", max_length=1000)
+    shocks: list[ShockItem] = Field(default_factory=list, max_length=20)
+    seed: int = Field(default=42, ge=0, le=10_000_000)
 
 
 class InterventionItem(BaseModel):
     intervention_type: InterventionType
-    target_ids: list[str] = Field(default_factory=list)
-    target_tiers: list[InstitutionTier] = Field(default_factory=list)
-    target_assets: list[str] = Field(default_factory=list)
-    budget: float = Field(default=0.0, ge=0.0, description="Public capital budget cap in $B")
-    activation_round: int = Field(default=0, ge=0)
-    description: str = ""
+    target_ids: list[str] = Field(default_factory=list, max_length=50)
+    target_tiers: list[InstitutionTier] = Field(default_factory=list, max_length=10)
+    target_assets: list[str] = Field(default_factory=list, max_length=10)
+    budget: float = Field(default=0.0, ge=0.0, le=2000.0, description="Public capital budget cap in $B")
+    activation_round: int = Field(default=0, ge=0, le=25)
+    description: str = Field(default="", max_length=500)
 
 
 class InterventionSpec(BaseModel):
-    name: str = "No Intervention"
-    description: str = ""
-    interventions: list[InterventionItem] = Field(default_factory=list)
+    name: str = Field(default="No Intervention", max_length=200)
+    description: str = Field(default="", max_length=1000)
+    interventions: list[InterventionItem] = Field(default_factory=list, max_length=10)
 
 
 class SimulationConfig(BaseModel):
@@ -202,8 +204,8 @@ class SimulationConfig(BaseModel):
     alpha: float = Field(default=0.85, gt=0.0, le=1.0, description="Rogers-Veraart external recovery")
     beta: float = Field(default=0.85, gt=0.0, le=1.0, description="Rogers-Veraart interbank recovery")
     run_threshold: float = Field(default=0.20, ge=0.0, le=1.0)
-    run_slope: float = Field(default=0.85, ge=0.0)
-    fire_sale_multiplier: float = Field(default=1.0, ge=0.0)
+    run_slope: float = Field(default=0.85, ge=0.0, le=5.0)
+    fire_sale_multiplier: float = Field(default=1.0, ge=0.0, le=5.0)
     funding_freeze_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
     funding_freeze_rate: float = Field(default=0.50, ge=0.0, le=1.0)
     debtrank_threshold: float = Field(default=0.10, ge=0.0, le=1.0)
