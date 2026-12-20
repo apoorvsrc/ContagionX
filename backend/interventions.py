@@ -218,19 +218,19 @@ def optimize_intervention(
             ],
         ),
         InterventionSpec(
-            name=f"Deposit Backstop + Targeted ELA (${budget:.0f}B)",
-            description="Uninsured deposit guarantee on top-6 nodes plus ELA liquidity buffer.",
+            name=f"Systemic Deposit Backstop + Targeted ELA (${budget:.0f}B)",
+            description="Targeted deposit guarantee halting confidence runs plus ELA liquidity buffer.",
             interventions=[
                 InterventionItem(
                     intervention_type=InterventionType.DEPOSIT_BACKSTOP,
-                    target_ids=top_6_ids,
-                    budget=round(budget * 0.25, 2),
+                    target_tiers=[InstitutionTier.REGIONAL, InstitutionTier.GSIB],
+                    budget=round(min(12.0, budget * 0.25), 2),
                     activation_round=0,
                 ),
                 InterventionItem(
                     intervention_type=InterventionType.LIQUIDITY_INJECTION,
                     target_ids=top_6_ids,
-                    budget=round(budget * 0.75, 2),
+                    budget=round(max(5.0, budget - min(12.0, budget * 0.25)), 2),
                     activation_round=0,
                 ),
             ],
@@ -273,24 +273,20 @@ def optimize_intervention(
         ),
     ]
 
-    # Greedy single-node + pair refinement over top-6 nodes for maximum ROI
+    # Greedy single-node surgical recapitalization over top-6 nodes for maximum ROI
     best_greedy_policy: InterventionSpec | None = None
     best_greedy_roi = -1.0
-    for nid in top_6_ids:
+    for r_node in ranked[:6]:
+        nid = r_node.id
+        surgical_b = round(min(budget, max(12.0, r_node.initial_equity * 1.05)), 2)
         cand = InterventionSpec(
-            name=f"Precision Single-Node Backstop+Recap ({nid}, ${min(budget, 30.0):.0f}B)",
-            description=f"Surgical containment targeting highest-marginal-gain node {nid}.",
+            name=f"Surgical Recapitalization ({nid}, ${surgical_b:.0f}B)",
+            description=f"Minimum-cost equity rescue of highest-marginal-gain node {nid} to halt cascade.",
             interventions=[
-                InterventionItem(
-                    intervention_type=InterventionType.DEPOSIT_BACKSTOP,
-                    target_ids=[nid],
-                    budget=round(min(budget, 30.0) * 0.25, 2),
-                    activation_round=0,
-                ),
                 InterventionItem(
                     intervention_type=InterventionType.EQUITY_RECAPITALIZATION,
                     target_ids=[nid],
-                    budget=round(min(budget, 30.0) * 0.75, 2),
+                    budget=surgical_b,
                     activation_round=0,
                 ),
             ],
