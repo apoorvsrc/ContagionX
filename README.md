@@ -8,7 +8,7 @@ ContagionX is an interactive systemic financial risk simulation and crisis-conta
 
 ## Live Demo (Google Cloud Run)
 
-- **Hosted Workstation URL:** `https://contagionx-YOUR_HASH-uc.a.run.app` *(update with your deployed Cloud Run URL)*
+- **Hosted Workstation URL:** `https://contagionx-832782098310.asia-south1.run.app/` *(update with your deployed Cloud Run URL)*
 - **Health Check:** `GET /api/health`
 - **API Docs:** `GET /docs`
 
@@ -33,7 +33,7 @@ contagionx/
 └── frontend/
     ├── package.json           # Vite + React + TypeScript + Tailwind CSS + Cytoscape.js + Recharts
     └── src/
-        ├── App.tsx            # Institutional light workstation layout (48px command bar + 3-column grid)
+        ├── App.tsx            # Refined slate-charcoal workstation layout (44px masthead + 3-column hairline grid)
         ├── api.ts             # Typed REST client
         ├── types.ts           # TypeScript schema mirror
         └── components/
