@@ -88,6 +88,33 @@ class NetworkStore:
 
 
 STORE = NetworkStore()
+_KNOWN_NODE_IDS = {nd.id for nd in STORE.network.nodes}
+_KNOWN_ASSET_IDS = set(STORE.network.assets.keys())
+
+
+def _validate_entities(
+    shock_spec: Optional[ShockSpec] = None,
+    policies: Optional[list[InterventionSpec]] = None,
+) -> None:
+    """Return 422 on unknown institution or asset IDs instead of silently ignoring them."""
+    unknown_nodes: set[str] = set()
+    unknown_assets: set[str] = set()
+    if shock_spec:
+        for sh in shock_spec.shocks:
+            unknown_nodes.update(set(sh.target_ids) - _KNOWN_NODE_IDS)
+            unknown_assets.update(set(sh.target_assets) - _KNOWN_ASSET_IDS)
+    if policies:
+        for pol in policies:
+            for item in pol.interventions:
+                unknown_nodes.update(set(item.target_ids) - _KNOWN_NODE_IDS)
+                unknown_assets.update(set(item.target_assets) - _KNOWN_ASSET_IDS)
+    if unknown_nodes or unknown_assets:
+        parts = []
+        if unknown_nodes:
+            parts.append(f"Unknown institution ID(s): {sorted(unknown_nodes)}")
+        if unknown_assets:
+            parts.append(f"Unknown asset ID(s): {sorted(unknown_assets)}")
+        raise HTTPException(status_code=422, detail="; ".join(parts))
 
 
 # ---------- Request Models ----------
@@ -174,6 +201,10 @@ def list_presets() -> dict:
 @app.post("/api/simulate", response_model=RunResult)
 def simulate(req: SimulateRequest) -> RunResult:
     """3. Runs ShockSpec (+ optional InterventionSpec) and returns full round-by-round replay."""
+    _validate_entities(
+        req.shock_spec,
+        [req.intervention_spec] if req.intervention_spec else None,
+    )
     res = run_simulation(
         network=STORE.network,
         shock_spec=req.shock_spec,
@@ -187,6 +218,7 @@ def simulate(req: SimulateRequest) -> RunResult:
 @app.post("/api/compare", response_model=CompareResponse)
 def compare(req: CompareRequest) -> CompareResponse:
     """4. Runs Baseline vs. Policy Intervention(s) side-by-side returning Containment ROI."""
+    _validate_entities(req.shock_spec, req.policies)
     report = compare_interventions(
         network=STORE.network,
         shock_spec=req.shock_spec,
@@ -202,6 +234,7 @@ def compare(req: CompareRequest) -> CompareResponse:
 @app.post("/api/optimize", response_model=CompareResponse)
 def optimize(req: OptimizeRequest) -> CompareResponse:
     """5. Finds highest-ROI intervention allocation under user-specified budget cap."""
+    _validate_entities(req.shock_spec)
     report = optimize_intervention(
         network=STORE.network,
         shock_spec=req.shock_spec,
@@ -217,6 +250,7 @@ def optimize(req: OptimizeRequest) -> CompareResponse:
 @app.post("/api/monte-carlo", response_model=MonteCarloResponse)
 def monte_carlo(req: MonteCarloRequest) -> MonteCarloResponse:
     """6. Runs 200 perturbed shock rollouts returning loss histogram, 95% VaR, and 99% CVaR."""
+    _validate_entities(req.shock_spec)
     return run_monte_carlo(
         network=STORE.network,
         shock_spec=req.shock_spec,

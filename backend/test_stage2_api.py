@@ -168,3 +168,63 @@ def test_security_cors_and_pydantic_input_bounds():
         client.post("/api/agents/analyze", json={"prompt": "a" * 1001, "budget": 50.0}).status_code
         == 422
     )
+
+    # Empty prompt -> 422
+    assert (
+        client.post("/api/agents/analyze", json={"prompt": "", "budget": 50.0}).status_code == 422
+    )
+
+    # 50,000 Monte Carlo runs -> 422
+    assert client.post("/api/monte-carlo", json={"n_runs": 50000}).status_code == 422
+
+    # Unknown institution ID -> 422 (zero 500s)
+    r_unk = client.post(
+        "/api/simulate",
+        json={
+            "shock_spec": {
+                "name": "Unknown Node",
+                "shocks": [
+                    {"shock_type": "NODE_DEFAULT", "target_ids": ["NO_SUCH_BANK"], "magnitude": 1.0}
+                ],
+            }
+        },
+    )
+    assert r_unk.status_code == 422
+    assert "NO_SUCH_BANK" in r_unk.json()["detail"]
+
+
+def test_dual_mode_ai_unset_key_and_graceful_rate_limit_fallback(monkeypatch):
+    # (a) GEMINI_API_KEY unset -> grounded_deterministic fallback with HTTP 200 and accurate numbers
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    r_unset = client.post(
+        "/api/agents/analyze",
+        json={"prompt": "300 bps rate hike and 40% run on REG_1 and REG_2", "budget": 50.0},
+    )
+    assert r_unset.status_code == 200
+    body_unset = r_unset.json()
+    assert body_unset["llm_mode"] == "grounded_deterministic"
+    assert body_unset["baseline_run"]["metrics"]["total_equity_destroyed"] > 100.0
+    assert body_unset["optimization"]["best_roi"] > 1.5
+
+    # (b) GEMINI_API_KEY set but Gemini raises rate-limit/timeout -> graceful fallback with HTTP 200 (zero 500s)
+    import google.genai as genai
+
+    class _FailingModels:
+        def generate_content(self, *args, **kwargs):
+            raise TimeoutError("429 Resource Exhausted / Timeout")
+
+    class _FailingClient:
+        def __init__(self, *args, **kwargs):
+            self.models = _FailingModels()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test_dummy_key_for_fallback")
+    monkeypatch.setattr(genai, "Client", _FailingClient)
+
+    r_err = client.post(
+        "/api/agents/analyze",
+        json={"prompt": "250 bps rate hike + deposit run on Silicon Coast Bank", "budget": 50.0},
+    )
+    assert r_err.status_code == 200
+    body_err = r_err.json()
+    assert body_err["llm_mode"] == "grounded_deterministic"
+    assert len(body_err["stages"]) == 4
