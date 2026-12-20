@@ -1,0 +1,217 @@
+"""ContagionX Lean FastAPI Server (7 REST endpoints + in-memory NetworkStore)."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from agents import AgentAnalysisResponse, run_agent_pipeline
+from contagion_engine import run_simulation
+from interventions import (
+    CompareResponse,
+    MonteCarloResponse,
+    compare_interventions,
+    optimize_intervention,
+    run_monte_carlo,
+)
+from network_generator import build_core_periphery_network
+from presets import get_presets
+from schemas import (
+    FinancialNetwork,
+    InterventionSpec,
+    RunResult,
+    ShockSpec,
+    SimulationConfig,
+)
+
+app = FastAPI(
+    title="ContagionX API",
+    description="AI-Powered Systemic Financial Risk Digital Twin (Lean 5-Hour Sprint Edition)",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "*",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class NetworkStore:
+    """Zero-latency in-memory store for the 28-node network and recent simulation runs."""
+
+    def __init__(self) -> None:
+        self.network: FinancialNetwork = build_core_periphery_network(seed=42)
+        self.runs: dict[str, RunResult] = {}
+
+    def save(self, run: RunResult) -> None:
+        self.runs[run.run_id] = run
+        # Keep memory bounded to last 100 runs
+        if len(self.runs) > 100:
+            oldest = next(iter(self.runs))
+            del self.runs[oldest]
+
+
+STORE = NetworkStore()
+
+
+# ---------- Request Models ----------
+
+
+class SimulateRequest(BaseModel):
+    shock_spec: ShockSpec
+    intervention_spec: Optional[InterventionSpec] = None
+    config: Optional[SimulationConfig] = None
+
+
+class CompareRequest(BaseModel):
+    shock_spec: ShockSpec
+    policies: list[InterventionSpec]
+    config: Optional[SimulationConfig] = None
+
+
+class OptimizeRequest(BaseModel):
+    shock_spec: ShockSpec
+    budget: float = Field(default=50.0, gt=0.0, le=1000.0)
+    config: Optional[SimulationConfig] = None
+
+
+class MonteCarloRequest(BaseModel):
+    shock_spec: Optional[ShockSpec] = None
+    n_runs: int = Field(default=200, ge=20, le=500)
+    seed: int = 42
+
+
+class AgentAnalyzeRequest(BaseModel):
+    prompt: Optional[str] = None
+    run_id: Optional[str] = None
+    budget: float = Field(default=50.0, gt=0.0, le=1000.0)
+
+
+# ---------- 7 Core REST Endpoints ----------
+
+
+@app.get("/api/network")
+def get_network() -> dict:
+    """1. Returns initial 28-node graph, asset classes, and baseline DebtRank/centrality rankings."""
+    net = STORE.network
+    rankings = sorted(
+        [
+            {
+                "id": nd.id,
+                "name": nd.name,
+                "tier": nd.tier.value,
+                "total_assets": round(nd.total_assets, 2),
+                "equity": round(nd.equity, 2),
+                "leverage_ratio": round(nd.leverage_ratio, 4),
+                "debtrank_score": nd.debtrank_score,
+                "betweenness_centrality": nd.betweenness_centrality,
+                "fire_sale_vulnerability": nd.fire_sale_vulnerability,
+            }
+            for nd in net.nodes
+        ],
+        key=lambda x: (x["debtrank_score"], x["betweenness_centrality"]),
+        reverse=True,
+    )
+    return {
+        "network": net.model_dump(),
+        "system_assets": round(sum(nd.total_assets for nd in net.nodes), 2),
+        "system_equity": round(sum(nd.equity for nd in net.nodes), 2),
+        "vulnerability_rankings": rankings,
+    }
+
+
+@app.get("/api/presets")
+def list_presets() -> dict:
+    """2. Returns the 3 calibrated crisis presets + suggested comparison policies."""
+    raw = get_presets()
+    return {
+        k: {
+            "id": v["id"],
+            "label": v["label"],
+            "shock_spec": v["shock_spec"].model_dump(),
+            "suggested_policy": v["suggested_policy"].model_dump(),
+        }
+        for k, v in raw.items()
+    }
+
+
+@app.post("/api/simulate", response_model=RunResult)
+def simulate(req: SimulateRequest) -> RunResult:
+    """3. Runs ShockSpec (+ optional InterventionSpec) and returns full round-by-round replay."""
+    res = run_simulation(
+        network=STORE.network,
+        shock_spec=req.shock_spec,
+        intervention_spec=req.intervention_spec,
+        config=req.config,
+    )
+    STORE.save(res)
+    return res
+
+
+@app.post("/api/compare", response_model=CompareResponse)
+def compare(req: CompareRequest) -> CompareResponse:
+    """4. Runs Baseline vs. Policy Intervention(s) side-by-side returning Containment ROI."""
+    report = compare_interventions(
+        network=STORE.network,
+        shock_spec=req.shock_spec,
+        policies=req.policies,
+        config=req.config,
+    )
+    STORE.save(report.baseline)
+    for c in report.candidates:
+        STORE.save(c)
+    return report
+
+
+@app.post("/api/optimize", response_model=CompareResponse)
+def optimize(req: OptimizeRequest) -> CompareResponse:
+    """5. Finds highest-ROI intervention allocation under user-specified budget cap."""
+    report = optimize_intervention(
+        network=STORE.network,
+        shock_spec=req.shock_spec,
+        budget=req.budget,
+        config=req.config,
+    )
+    STORE.save(report.baseline)
+    for c in report.candidates:
+        STORE.save(c)
+    return report
+
+
+@app.post("/api/monte-carlo", response_model=MonteCarloResponse)
+def monte_carlo(req: MonteCarloRequest) -> MonteCarloResponse:
+    """6. Runs 200 perturbed shock rollouts returning loss histogram, 95% VaR, and 99% CVaR."""
+    return run_monte_carlo(
+        network=STORE.network,
+        shock_spec=req.shock_spec,
+        n_runs=req.n_runs,
+        seed=req.seed,
+    )
+
+
+@app.post("/api/agents/analyze", response_model=AgentAnalysisResponse)
+def agents_analyze(req: AgentAnalyzeRequest) -> AgentAnalysisResponse:
+    """7. Runs the 4-Agent explainable AI pipeline on a natural-language prompt or completed run_id."""
+    existing: RunResult | None = None
+    if req.run_id:
+        existing = STORE.runs.get(req.run_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"Run ID '{req.run_id}' not found in memory")
+    resp = run_agent_pipeline(
+        network=STORE.network,
+        prompt=req.prompt,
+        existing_run=existing,
+        budget=req.budget,
+    )
+    STORE.save(resp.baseline_run)
+    return resp
