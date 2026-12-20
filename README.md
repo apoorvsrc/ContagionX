@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="frontend/public/favicon.svg" alt="ContagionX Logo" width="44" height="44" />
+</p>
+
 # ContagionX — Systemic Financial Risk Digital Twin
 
 ContagionX is an interactive systemic financial risk simulation and crisis-containment workstation. It models a calibrated 28-node Core-Periphery financial ecosystem (~$6.8T total assets, 24 institutions across 4 tiers + 4 shared tradable asset pools), simulates multi-round financial contagion across solvency, liquidity, and fire-sale channels, optimizes central-bank containment strategies by Containment ROI, and produces live grounded risk briefings via the Google Gemini Interactions API (`gemini-helium`).

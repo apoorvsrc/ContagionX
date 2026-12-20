@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { api } from "./api";
+import { LogoMark } from "./components/LogoMark";
 import { NetworkCanvas } from "./components/NetworkCanvas";
 import { ShockStudio } from "./components/ShockStudio";
 import { MetricsDeck } from "./components/MetricsDeck";
@@ -299,11 +300,14 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-[#0B0D10] text-[#E8EAEF] overflow-hidden">
       {/* 44px Top Masthead */}
       <header className="h-11 shrink-0 px-4 border-b border-[#252A34] bg-[#0B0D10] flex items-center justify-between gap-4">
-        {/* Left: Newsreader Wordmark + 1px Vertical Rule + Mono Tag + Ecosystem Readout */}
+        {/* Left: Bespoke Logo Mark + Newsreader Wordmark + 1px Vertical Rule + Mono Tag */}
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="font-display text-[20px] font-semibold tracking-[-0.03em] text-[#E8EAEF] leading-none">
-            ContagionX
-          </h1>
+          <div className="flex items-center gap-2">
+            <LogoMark size={20} />
+            <h1 className="font-display text-[20px] font-semibold tracking-[-0.03em] text-[#E8EAEF] leading-none">
+              ContagionX
+            </h1>
+          </div>
           <span className="h-4 w-px bg-[#252A34]" />
           <span className="hidden lg:inline-block text-[10px] font-mono uppercase tracking-wider text-[#8A919E] whitespace-nowrap">
             24 INSTITUTIONS · 4 ASSET POOLS
