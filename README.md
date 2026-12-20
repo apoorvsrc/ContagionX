@@ -1,6 +1,12 @@
 # ContagionX — Systemic Financial Risk Digital Twin
 
-ContagionX is an interactive systemic financial risk simulation and crisis-containment workstation. It models a calibrated 28-node Core-Periphery financial ecosystem (~$6.8T total assets, 24 institutions across 4 tiers + 4 shared tradable asset pools), simulates multi-round financial contagion across solvency, liquidity, and fire-sale channels, optimizes central-bank containment strategies by Containment ROI, and produces grounded causal risk briefings.
+ContagionX is an interactive systemic financial risk simulation and crisis-containment workstation. It models a calibrated 28-node Core-Periphery financial ecosystem (~$6.8T total assets, 24 institutions across 4 tiers + 4 shared tradable asset pools), simulates multi-round financial contagion across solvency, liquidity, and fire-sale channels, optimizes central-bank containment strategies by Containment ROI, and produces live grounded risk briefings via the Google Gemini Interactions API (`gemini-helium`).
+
+## Live Demo (Google Cloud Run)
+
+- **Hosted Workstation URL:** `https://contagionx-YOUR_HASH-uc.a.run.app` *(update with your deployed Cloud Run URL)*
+- **Health Check:** `GET /api/health`
+- **API Docs:** `GET /docs`
 
 ---
 
@@ -14,7 +20,7 @@ contagionx/
 │   ├── network_generator.py   # Seeded 28-node Core-Periphery twin + DebtRank & betweenness centrality
 │   ├── contagion_engine.py    # Multi-round loop: Rates/Crashes -> Deposit Runs -> Fire-Sales -> Eisenberg-Noe -> DebtRank
 │   ├── interventions.py       # 4 policy levers, A/B Containment ROI comparator, Greedy Optimizer, 200-run Monte Carlo VaR
-│   ├── agents.py              # 4-stage grounded Risk Attribution pipeline (Gemini API + deterministic fallback)
+│   ├── agents.py              # Live Google Gemini Interactions API tool-calling agent (gemini-helium)
 │   ├── presets.py             # 3 calibrated showcase crisis presets
 │   ├── test_engine.py         # Accounting invariants, analytical clearing, monotonicity, and preset tests
 │   ├── test_stage2_api.py     # API, Monte Carlo, agent, and security bounds test suite
@@ -57,7 +63,7 @@ uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 - Interactive Swagger API docs: `http://127.0.0.1:8000/docs`
-- If `GEMINI_API_KEY` is omitted from `backend/.env`, the 4-stage Risk Attribution pipeline automatically uses its grounded deterministic fallback computed strictly from simulation telemetry.
+- Live Risk Attribution & Brief (`POST /api/agents/analyze`) invokes the Google Gemini Interactions API (`gemini-helium`, configurable via `GEMINI_MODEL`) with real Python engine tool calls and stateful multi-turn follow-up (`previous_interaction_id`). If `GEMINI_API_KEY` is omitted from `backend/.env`, `/api/agents/analyze` honestly returns HTTP `503` (zero fake AI), while all pure quantitative endpoints (`/api/simulate`, `/api/compare`, `/api/optimize`, `/api/monte-carlo`) remain 100% operational.
 
 ### 2. Frontend (Vite + React + TypeScript)
 
@@ -87,7 +93,7 @@ npm run build
 
 ## Deploy to Google Cloud Run (Single Container)
 
-The root [Dockerfile](Dockerfile) uses a two-stage build (`node:20-slim` $\to$ `python:3.11-slim`, non-root `appuser`) to bundle the compiled Vite SPA into `/app/static` and serve both the UI and `/api/*` from the exact same Cloud Run origin (zero CORS issues, zero secrets baked into the image via `.dockerignore`).
+The root [Dockerfile](Dockerfile) uses a two-stage build (`node:20-slim` → `python:3.11-slim`, non-root `appuser`) to bundle the compiled Vite SPA into `/app/static` and serve both the UI and `/api/*` from the exact same Cloud Run origin (zero CORS issues, zero secrets baked into the image via `.dockerignore`).
 
 ```bash
 # 1. Authenticate and select your Google Cloud project

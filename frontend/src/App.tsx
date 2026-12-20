@@ -18,12 +18,12 @@ import type {
   ShockSpec,
 } from "./types";
 
-type RightTab = "metrics" | "containment" | "brief";
+type RightTab = "telemetry" | "containment" | "brief";
 
-const PRESET_SHORT_LABELS: Record<string, string> = {
-  regional_duration_run: "2023 Regional Run",
-  core_hub_collapse: "2008 Core Collapse",
-  hidden_midtier_domino: "Mid-Tier CCP Domino",
+const PRESET_LABELS: Record<string, string> = {
+  regional_duration_run: "01 / Duration & Run (2023)",
+  core_hub_collapse: "02 / Core Hub Freeze (2008)",
+  hidden_midtier_domino: "03 / Centrality Trap",
 };
 
 export default function App() {
@@ -38,7 +38,7 @@ export default function App() {
   const [agentAnalysis, setAgentAnalysis] = useState<AgentAnalysisResponse | null>(null);
   const [briefHistory, setBriefHistory] = useState<AgentAnalysisResponse[]>([]);
 
-  const [rightTab, setRightTab] = useState<RightTab>("metrics");
+  const [rightTab, setRightTab] = useState<RightTab>("telemetry");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("CCP_1");
   const [currentRound, setCurrentRound] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -72,7 +72,7 @@ export default function App() {
           setError(
             err instanceof Error
               ? err.message
-              : "Failed to connect to ContagionX API"
+              : "Unable to connect to ContagionX simulation engine"
           );
         }
       } finally {
@@ -205,7 +205,7 @@ export default function App() {
         const resp = await api.analyzeAgents({ prompt, budget: 50 });
         applyAgentResponse(resp, false);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Gemini analysis failed");
+        setError(err instanceof Error ? err.message : "Attribution request failed");
       } finally {
         setIsLoading(false);
       }
@@ -221,7 +221,7 @@ export default function App() {
       const resp = await api.analyzeAgents({ run_id: simulation.run_id, budget: 50 });
       applyAgentResponse(resp, false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gemini analysis failed");
+      setError(err instanceof Error ? err.message : "Attribution request failed");
     } finally {
       setIsLoading(false);
     }
@@ -239,7 +239,7 @@ export default function App() {
         });
         applyAgentResponse(resp, true);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Follow-up analysis failed");
+        setError(err instanceof Error ? err.message : "Follow-up request failed");
       } finally {
         setIsLoading(false);
       }
@@ -272,7 +272,7 @@ export default function App() {
       const mc = await api.monteCarlo(simulation?.shock_spec ?? null, 200, 42);
       setMonteCarlo(mc);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Monte Carlo failed");
+      setError(err instanceof Error ? err.message : "Monte Carlo sweep failed");
     } finally {
       setIsMcLoading(false);
     }
@@ -288,31 +288,36 @@ export default function App() {
     });
   }, [simulation, currentRound]);
 
+  const statusLabel =
+    health?.status === "ok"
+      ? health.gemini_configured
+        ? `LIVE · ${health.model.toUpperCase()}`
+        : "API LIVE"
+      : "OFFLINE";
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#F7F8FA] text-[#111827] overflow-hidden">
-      {/* 48px Top Command Bar */}
-      <header className="h-12 shrink-0 px-4 border-b border-[#E2E6EC] bg-[#FFFFFF] flex items-center justify-between gap-4">
+    <div className="h-screen w-screen flex flex-col bg-[#0B0D10] text-[#E8EAEF] overflow-hidden">
+      {/* 44px Top Masthead */}
+      <header className="h-11 shrink-0 px-4 border-b border-[#252A34] bg-[#0B0D10] flex items-center justify-between gap-4">
+        {/* Left: Newsreader Wordmark + 1px Vertical Rule + Mono Tag + Ecosystem Readout */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-xs bg-[#111827]" />
-            <span className="text-sm font-semibold tracking-tight text-[#111827]">
-              ContagionX
-            </span>
-          </div>
+          <h1 className="font-display text-[20px] font-semibold tracking-[-0.03em] text-[#E8EAEF] leading-none">
+            ContagionX
+          </h1>
+          <span className="h-4 w-px bg-[#252A34]" />
+          <span className="hidden lg:inline-block text-[10px] font-mono uppercase tracking-wider text-[#8A919E] whitespace-nowrap">
+            24 INSTITUTIONS · 4 ASSET POOLS
+          </span>
           {netPayload && (
-            <span className="hidden md:inline-block text-[11px] font-mono tabular-nums text-[#6B7280] border-l border-[#E2E6EC] pl-3">
-              ${(netPayload.system_assets / 1000).toFixed(2)}T Assets · $
-              {netPayload.system_equity.toFixed(1)}B Equity
-            </span>
-          )}
-          {simulation?.intervention_spec && (
-            <span className="hidden xl:inline-block text-[11px] font-medium px-2 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB]">
-              Policy: {simulation.intervention_spec.name}
+            <span className="hidden 2xl:inline-block text-[10px] font-mono tabular-nums text-[#8A919E] border-l border-[#252A34] pl-3 whitespace-nowrap">
+              ${(netPayload.system_assets / 1000).toFixed(2)}T ASSETS · $
+              {netPayload.system_equity.toFixed(1)}B EQUITY
             </span>
           )}
         </div>
 
-        <div className="flex items-center rounded-md border border-[#E2E6EC] bg-[#F7F8FA] p-0.5">
+        {/* Center: Flat Inline Scenario Switcher (2px bottom #4F86C6 underline) */}
+        <nav className="flex items-stretch h-full gap-4" aria-label="Crisis presets">
           {Object.values(presets).map((preset) => {
             const active = activePresetId === preset.id;
             return (
@@ -320,54 +325,51 @@ export default function App() {
                 key={preset.id}
                 disabled={isLoading}
                 onClick={() => handleSelectPreset(preset)}
-                className={`px-2.5 py-1 rounded text-xs transition cursor-pointer whitespace-nowrap ${
+                className={`h-full flex items-center text-[11px] font-mono border-b-2 transition-colors duration-150 cursor-pointer whitespace-nowrap ${
                   active
-                    ? "bg-[#FFFFFF] text-[#111827] font-medium shadow-xs"
-                    : "text-[#6B7280] hover:text-[#111827]"
+                    ? "border-[#4F86C6] text-[#E8EAEF] font-medium"
+                    : "border-transparent text-[#8A919E] hover:text-[#E8EAEF]"
                 }`}
               >
-                {PRESET_SHORT_LABELS[preset.id] ?? preset.label}
+                {PRESET_LABELS[preset.id] ?? preset.label}
               </button>
             );
           })}
-        </div>
+        </nav>
 
+        {/* Right: Quiet Static Live Status + Sharp 1px Export Brief Button */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#4B5563]">
+          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#8A919E]">
             <span
-              className={`w-2 h-2 rounded-full ${
-                health?.status === "ok" ? "bg-[#059669]" : "bg-[#DC2626]"
+              className={`w-1.5 h-1.5 inline-block ${
+                health?.status === "ok" ? "bg-[#2E9E6E]" : "bg-[#D94B43]"
               }`}
             />
-            <span className="hidden sm:inline">
-              {health?.status === "ok"
-                ? health.gemini_configured
-                  ? `Live · ${health.model}`
-                  : "API Live"
-                : "Offline"}
-            </span>
+            <span className="hidden sm:inline">{statusLabel}</span>
           </div>
 
           <button
             disabled={!agentAnalysis || isLoading}
             onClick={handleExportBrief}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#E2E6EC] bg-[#FFFFFF] hover:bg-[#F7F8FA] disabled:opacity-40 text-[#111827] text-xs font-medium transition cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#8A919E] disabled:opacity-40 text-[#E8EAEF] text-[11px] font-medium transition-colors duration-150 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-[#4B5563]" />
-            Export
+            <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+            Export Brief
           </button>
         </div>
       </header>
 
       {error && (
-        <div className="px-4 py-1.5 bg-[#DC2626]/10 border-b border-[#DC2626]/20 text-xs text-[#DC2626]">
+        <div className="px-4 py-1.5 bg-[#291618] border-b border-[#D94B43] text-xs font-mono text-[#D94B43]">
           {error}
         </div>
       )}
 
+      {/* Asymmetric 3-Column Dark Hairline Workstation */}
       {netPayload ? (
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          <div className="w-[300px] shrink-0 h-full overflow-hidden">
+          {/* 280px Left Scenario Control Rail */}
+          <div className="w-[280px] shrink-0 h-full overflow-hidden">
             <ShockStudio
               network={netPayload.network}
               selectedNodeId={selectedNodeId}
@@ -380,6 +382,7 @@ export default function App() {
             />
           </div>
 
+          {/* Center Multilayer Network Viewport */}
           <main className="flex-1 min-w-0 h-full overflow-hidden">
             <NetworkCanvas
               network={netPayload.network}
@@ -393,13 +396,14 @@ export default function App() {
             />
           </main>
 
-          <aside className="w-[360px] xl:w-[390px] shrink-0 h-full flex flex-col border-l border-[#E2E6EC] bg-[#FFFFFF] overflow-hidden">
-            <div className="grid grid-cols-3 border-b border-[#E2E6EC] bg-[#F7F8FA] shrink-0">
+          {/* 390px Right Analytical Inspector */}
+          <aside className="w-[390px] shrink-0 h-full flex flex-col bg-[#0B0D10] overflow-hidden">
+            <div className="h-9 shrink-0 grid grid-cols-3 border-b border-[#252A34] bg-[#0B0D10]">
               {(
                 [
-                  ["metrics", "Metrics"],
-                  ["containment", "Containment"],
-                  ["brief", "Brief"],
+                  ["telemetry", "01 Telemetry"],
+                  ["containment", "02 Containment"],
+                  ["brief", "03 Risk Brief"],
                 ] as [RightTab, string][]
               ).map(([tab, label]) => {
                 const active = rightTab === tab;
@@ -407,10 +411,10 @@ export default function App() {
                   <button
                     key={tab}
                     onClick={() => setRightTab(tab)}
-                    className={`py-2.5 text-xs font-medium border-b-2 transition cursor-pointer ${
+                    className={`h-full text-[11px] font-mono border-b-2 transition-colors duration-150 cursor-pointer ${
                       active
-                        ? "border-[#111827] text-[#111827] bg-[#FFFFFF]"
-                        : "border-transparent text-[#6B7280] hover:text-[#111827]"
+                        ? "border-[#4F86C6] text-[#E8EAEF] font-medium bg-[#181C24]"
+                        : "border-transparent text-[#8A919E] hover:text-[#E8EAEF]"
                     }`}
                   >
                     {label}
@@ -420,7 +424,7 @@ export default function App() {
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              {rightTab === "metrics" && (
+              {rightTab === "telemetry" && (
                 <MetricsDeck
                   simulation={simulation}
                   monteCarlo={monteCarlo}
@@ -459,8 +463,8 @@ export default function App() {
           </aside>
         </div>
       ) : (
-        <div className="flex-1 flex items-center justify-center text-xs font-mono text-[#6B7280]">
-          Initializing 28-node Core-Periphery financial network...
+        <div className="flex-1 flex items-center justify-center text-xs font-mono text-[#8A919E]">
+          Computing clearing equilibrium...
         </div>
       )}
     </div>

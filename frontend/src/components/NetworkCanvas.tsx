@@ -5,6 +5,7 @@ import {
   Pause,
   SkipBack,
   SkipForward,
+  RotateCcw,
   Maximize2,
 } from "lucide-react";
 import type {
@@ -23,20 +24,27 @@ interface NetworkCanvasProps {
   onRoundChange: (r: number) => void;
   onTogglePlay: () => void;
   selectedNodeId: string | null;
-  onSelectNode: (id: string) => void;
+  onSelectNode: (id: string | null) => void;
 }
 
-const STATUS_COLORS: Record<InstitutionStatus, string> = {
-  HEALTHY: "#059669",
-  LIQUIDITY_STRESSED: "#D97706",
-  UNDERCAPITALIZED: "#EA580C",
-  DEFAULTED: "#DC2626",
+const STATUS_BORDER: Record<InstitutionStatus, string> = {
+  HEALTHY: "#2E9E6E",
+  LIQUIDITY_STRESSED: "#D48A29",
+  UNDERCAPITALIZED: "#D48A29",
+  DEFAULTED: "#D94B43",
 };
 
-const LAYER_CONTROLS: { layer: EdgeLayer; label: string; dot: string }[] = [
-  { layer: "INTERBANK_CREDIT", label: "Interbank Credit", dot: "#64748B" },
-  { layer: "ASSET_OVERLAP", label: "Asset Overlap", dot: "#D97706" },
-  { layer: "WHOLESALE_FUNDING", label: "Wholesale Funding", dot: "#2563EB" },
+const STATUS_FILL: Record<InstitutionStatus, string> = {
+  HEALTHY: "#181C24",
+  LIQUIDITY_STRESSED: "#181C24",
+  UNDERCAPITALIZED: "#181C24",
+  DEFAULTED: "#291618",
+};
+
+const LAYER_CONTROLS: { layer: EdgeLayer; label: string }[] = [
+  { layer: "INTERBANK_CREDIT", label: "Credit" },
+  { layer: "ASSET_OVERLAP", label: "Asset Overlap" },
+  { layer: "WHOLESALE_FUNDING", label: "Funding" },
 ];
 
 export function NetworkCanvas({
@@ -75,7 +83,6 @@ export function NetworkCanvas({
     return map;
   }, [currentSnap]);
 
-  // Concentric Core-Periphery coordinates
   const concentricPositions = useMemo(() => {
     const pos: Record<string, { x: number; y: number }> = {};
     const gsibs = network.nodes.filter((n) => n.tier === "GSIB");
@@ -98,7 +105,7 @@ export function NetworkCanvas({
     place(gsibs.map((n) => n.id), 108, -Math.PI / 4);
     place(midRing.map((n) => n.id), 216, -Math.PI / 2);
     place(regionals.map((n) => n.id), 322, -Math.PI / 2 + 0.16);
-    place(assetIds, 376, Math.PI / 4);
+    place(assetIds, 380, Math.PI / 4);
 
     return pos;
   }, [network]);
@@ -107,7 +114,6 @@ export function NetworkCanvas({
     if (!containerRef.current) return;
 
     const elements: ElementDefinition[] = [
-      // Subtle concentric dashed guide rings (locked, non-interactive, pan/zoom synced)
       {
         group: "nodes",
         data: { id: "__ring_core", label: "CORE", ringSize: 216 },
@@ -146,7 +152,8 @@ export function NetworkCanvas({
           label: nd.id,
           tier: nd.tier,
           isAsset: false,
-          color: STATUS_COLORS.HEALTHY,
+          borderColor: STATUS_BORDER.HEALTHY,
+          fillColor: STATUS_FILL.HEALTHY,
           size: 30,
         },
         position: p,
@@ -162,8 +169,9 @@ export function NetworkCanvas({
           label: asset.id.replace(/_/g, " "),
           tier: "ASSET",
           isAsset: true,
-          color: "#64748B",
-          size: 26,
+          borderColor: "#59606E",
+          fillColor: "#181C24",
+          size: 24,
         },
         position: p,
       });
@@ -186,7 +194,7 @@ export function NetworkCanvas({
     const cy = cytoscape({
       container: containerRef.current,
       elements,
-      layout: { name: "preset", fit: true, padding: 34 },
+      layout: { name: "preset", fit: true, padding: 36 },
       minZoom: 0.45,
       maxZoom: 2.2,
       wheelSensitivity: 0.22,
@@ -199,15 +207,15 @@ export function NetworkCanvas({
             "background-opacity": 0,
             "border-width": 1,
             "border-style": "dashed",
-            "border-color": "#D1D5DB",
+            "border-color": "#252A34",
             label: "data(label)",
             "text-valign": "top",
             "text-halign": "center",
             "text-margin-y": 14,
-            "font-family": "Inter, sans-serif",
+            "font-family": '"IBM Plex Mono", monospace',
             "font-size": "9px",
-            "font-weight": 600,
-            color: "#9CA3AF",
+            "font-weight": 500,
+            color: "#59606E",
             events: "no",
             "z-index": 0,
           },
@@ -215,53 +223,51 @@ export function NetworkCanvas({
         {
           selector: "node[!ringSize]",
           style: {
-            "background-color": "data(color)",
-            "background-opacity": 0.92,
+            "background-color": "data(fillColor)",
+            "background-opacity": 1,
             width: "data(size)",
             height: "data(size)",
             label: "data(label)",
-            color: "#111827",
-            "font-family": '"JetBrains Mono", monospace',
+            color: "#E8EAEF",
+            "font-family": '"IBM Plex Mono", monospace',
             "font-size": "9.5px",
-            "font-weight": 600,
+            "font-weight": 500,
             "text-valign": "bottom",
             "text-margin-y": 5,
-            "text-background-color": "#FFFFFF",
-            "text-background-opacity": 0.88,
+            "text-background-color": "#12151B",
+            "text-background-opacity": 0.85,
             "text-background-padding": "2px",
-            "border-width": 1.5,
-            "border-color": "#FFFFFF",
+            "border-width": 2,
+            "border-color": "data(borderColor)",
+            "overlay-opacity": 0,
+            "underlay-opacity": 0,
             "z-index": 10,
-            "transition-property": "background-color, width, height, border-color",
-            "transition-duration": 180,
+            "transition-property": "background-color, border-color, width, height",
+            "transition-duration": 150,
           },
         },
         {
           selector: 'node[tier = "ASSET"]',
           style: {
             shape: "diamond",
-            "background-color": "#F1F3F6",
-            "background-opacity": 1,
-            "border-color": "data(color)",
             "border-width": 1.5,
             "font-size": "8.5px",
-            color: "#374151",
+            color: "#8A919E",
           },
         },
         {
           selector: 'node[tier = "CCP_HUB"]',
           style: {
             shape: "hexagon",
-            "border-color": "#111827",
-            "border-width": 1.8,
           },
         },
         {
           selector: "node.selected-node",
           style: {
-            "border-color": "#111827",
-            "border-width": 3,
+            "border-color": "#E8EAEF",
+            "border-width": 2.5,
             "overlay-opacity": 0,
+            "underlay-opacity": 0,
             "z-index": 40,
           },
         },
@@ -269,40 +275,28 @@ export function NetworkCanvas({
           selector: "edge",
           style: {
             width: 1,
-            "line-color": "#CBD5E1",
-            "target-arrow-color": "#CBD5E1",
+            "line-color": "#2E3440",
+            "target-arrow-color": "#2E3440",
             "target-arrow-shape": "triangle",
-            "arrow-scale": 0.55,
+            "arrow-scale": 0.5,
             "curve-style": "bezier",
-            opacity: 0.65,
+            opacity: 0.75,
             "z-index": 2,
-          },
-        },
-        {
-          selector: 'edge[layer = "INTERBANK_CREDIT"]',
-          style: {
-            "line-color": "#94A3B8",
-            "target-arrow-color": "#94A3B8",
-            opacity: 0.45,
           },
         },
         {
           selector: 'edge[layer = "ASSET_OVERLAP"]',
           style: {
-            "line-color": "#D97706",
-            "target-arrow-color": "#D97706",
             "line-style": "dashed",
             "target-arrow-shape": "none",
-            opacity: 0.3,
+            opacity: 0.5,
           },
         },
         {
           selector: 'edge[layer = "WHOLESALE_FUNDING"]',
           style: {
-            "line-color": "#2563EB",
-            "target-arrow-color": "#2563EB",
             "line-style": "dotted",
-            opacity: 0.4,
+            opacity: 0.55,
           },
         },
         {
@@ -312,35 +306,35 @@ export function NetworkCanvas({
           },
         },
         {
-          selector: "edge.active-shock-1",
+          selector: "edge.active-order-1",
           style: {
             display: "element",
-            "line-color": "#DC2626",
-            "target-arrow-color": "#DC2626",
+            "line-color": "#D94B43",
+            "target-arrow-color": "#D94B43",
             width: 2,
-            opacity: 0.92,
+            opacity: 0.95,
             "z-index": 30,
           },
         },
         {
-          selector: "edge.active-shock-2",
+          selector: "edge.active-order-2",
           style: {
             display: "element",
-            "line-color": "#D97706",
-            "target-arrow-color": "#D97706",
-            width: 1.75,
-            opacity: 0.88,
+            "line-color": "#D48A29",
+            "target-arrow-color": "#D48A29",
+            width: 2,
+            opacity: 0.92,
             "z-index": 25,
           },
         },
         {
-          selector: "edge.active-shock-3",
+          selector: "edge.active-order-3",
           style: {
             display: "element",
-            "line-color": "#2563EB",
-            "target-arrow-color": "#2563EB",
-            width: 1.5,
-            opacity: 0.85,
+            "line-color": "#4F86C6",
+            "target-arrow-color": "#4F86C6",
+            width: 2,
+            opacity: 0.9,
             "z-index": 20,
           },
         },
@@ -354,6 +348,12 @@ export function NetworkCanvas({
       }
     });
 
+    cy.on("tap", (evt) => {
+      if (evt.target === cy) {
+        onSelectNode(null);
+      }
+    });
+
     cyRef.current = cy;
     return () => {
       cy.destroy();
@@ -361,7 +361,6 @@ export function NetworkCanvas({
     };
   }, [network, concentricPositions, onSelectNode]);
 
-  // Sync node colors, sizes, selection, and active shock paths
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -372,13 +371,13 @@ export function NetworkCanvas({
         if (el.empty()) continue;
         const snap = snapNodeMap.get(nd.id);
         const status: InstitutionStatus = snap ? snap.status : nd.status;
-        const color = STATUS_COLORS[status];
         const size =
           sizeMode === "assets"
             ? Math.max(18, Math.min(44, 14 + Math.sqrt(nd.total_assets) * 0.85))
             : Math.max(18, Math.min(46, 16 + nd.debtrank_score * 36));
 
-        el.data("color", color);
+        el.data("borderColor", STATUS_BORDER[status]);
+        el.data("fillColor", STATUS_FILL[status]);
         el.data("size", size);
         el.toggleClass("selected-node", nd.id === selectedNodeId);
       }
@@ -388,8 +387,9 @@ export function NetworkCanvas({
         if (el.empty()) continue;
         const price = currentSnap?.asset_prices[asset.id] ?? 1.0;
         const dropPct = Math.round((1 - price) * 100);
-        const color = dropPct >= 15 ? "#DC2626" : dropPct >= 5 ? "#D97706" : "#64748B";
-        el.data("color", color);
+        const bCol = dropPct >= 15 ? "#D94B43" : dropPct >= 5 ? "#D48A29" : "#59606E";
+        el.data("borderColor", bCol);
+        el.data("fillColor", dropPct >= 15 ? "#291618" : "#181C24");
         el.data(
           "label",
           dropPct > 0
@@ -398,7 +398,7 @@ export function NetworkCanvas({
         );
       }
 
-      cy.edges().removeClass("active-shock-1 active-shock-2 active-shock-3 hidden-edge");
+      cy.edges().removeClass("active-order-1 active-order-2 active-order-3 hidden-edge");
       cy.edges().forEach((edge) => {
         const layer = edge.data("layer") as EdgeLayer;
         const weight = edge.data("weight") as number;
@@ -422,7 +422,7 @@ export function NetworkCanvas({
           const ord = activePairs.get(`${s}->${t}`);
           if (ord !== undefined) {
             edge.removeClass("hidden-edge");
-            edge.addClass(`active-shock-${Math.min(3, Math.max(1, ord))}`);
+            edge.addClass(`active-order-${Math.min(3, Math.max(1, ord))}`);
           }
         });
       }
@@ -445,30 +445,31 @@ export function NetworkCanvas({
   const selectedSnap = selectedNodeId ? snapNodeMap.get(selectedNodeId) : null;
 
   return (
-    <div className="flex flex-col h-full bg-[#FFFFFF] overflow-hidden">
-      {/* Compact Top Graph Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[#E2E6EC] bg-[#FFFFFF]">
-        <div className="flex items-center gap-2.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-            Network Topology
-          </span>
-          <div className="inline-flex rounded-md border border-[#E2E6EC] bg-[#F7F8FA] p-0.5 text-[11px]">
+    <div className="flex flex-col h-full bg-[#12151B] border-r border-[#252A34] overflow-hidden">
+      {/* 36px Architectural Header Strip */}
+      <div className="h-9 shrink-0 flex items-center justify-between gap-3 px-4 border-b border-[#252A34] bg-[#0B0D10]">
+        <div className="flex items-center gap-3 min-w-0">
+          <h2 className="font-display text-[15px] font-medium text-[#E8EAEF] truncate">
+            {simulation ? simulation.shock_spec.name : "Core-Periphery Digital Twin"}
+          </h2>
+          <div className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-[#8A919E] border-l border-[#252A34] pl-3">
             <button
               onClick={() => setSizeMode("assets")}
-              className={`px-2 py-0.5 rounded transition cursor-pointer ${
+              className={`cursor-pointer transition-colors duration-150 ${
                 sizeMode === "assets"
-                  ? "bg-[#FFFFFF] text-[#111827] font-medium shadow-xs"
-                  : "text-[#6B7280] hover:text-[#111827]"
+                  ? "text-[#E8EAEF] underline decoration-[#4F86C6] underline-offset-4"
+                  : "hover:text-[#E8EAEF]"
               }`}
             >
               Assets
             </button>
+            <span className="text-[#252A34]">|</span>
             <button
               onClick={() => setSizeMode("debtrank")}
-              className={`px-2 py-0.5 rounded transition cursor-pointer ${
+              className={`cursor-pointer transition-colors duration-150 ${
                 sizeMode === "debtrank"
-                  ? "bg-[#FFFFFF] text-[#111827] font-medium shadow-xs"
-                  : "text-[#6B7280] hover:text-[#111827]"
+                  ? "text-[#E8EAEF] underline decoration-[#4F86C6] underline-offset-4"
+                  : "hover:text-[#E8EAEF]"
               }`}
             >
               DebtRank
@@ -476,8 +477,8 @@ export function NetworkCanvas({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {LAYER_CONTROLS.map(({ layer, label, dot }) => {
+        <div className="flex items-center gap-2.5 shrink-0">
+          {LAYER_CONTROLS.map(({ layer, label }) => {
             const on = visibleLayers[layer] && !activeOnly;
             return (
               <button
@@ -485,16 +486,12 @@ export function NetworkCanvas({
                 onClick={() =>
                   setVisibleLayers((prev) => ({ ...prev, [layer]: !prev[layer] }))
                 }
-                className={`px-2 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                className={`text-[11px] font-mono transition-colors duration-150 cursor-pointer ${
                   on
-                    ? "bg-[#FFFFFF] text-[#111827] border-[#CBD5E1]"
-                    : "bg-[#F7F8FA] text-[#6B7280] border-[#E2E6EC] hover:text-[#111827]"
+                    ? "text-[#E8EAEF] underline decoration-[#4F86C6] underline-offset-4"
+                    : "text-[#8A919E] hover:text-[#E8EAEF]"
                 }`}
               >
-                <span
-                  className="inline-block w-1.5 h-1.5 rounded-full mr-1.5"
-                  style={{ backgroundColor: dot }}
-                />
                 {label}
               </button>
             );
@@ -502,17 +499,17 @@ export function NetworkCanvas({
 
           <button
             onClick={() => setActiveOnly((v) => !v)}
-            className={`px-2 py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+            className={`px-2 py-0.5 rounded-[2px] border text-[11px] font-mono transition-colors duration-150 cursor-pointer ${
               activeOnly
-                ? "bg-[#DC2626]/10 text-[#DC2626] border-[#DC2626]/30"
-                : "bg-[#F7F8FA] text-[#6B7280] border-[#E2E6EC] hover:text-[#111827]"
+                ? "border-[#D94B43] bg-[#291618] text-[#D94B43]"
+                : "border-[#252A34] bg-[#181C24] text-[#8A919E] hover:text-[#E8EAEF]"
             }`}
           >
             Active Cascade
           </button>
 
-          <div className="flex items-center gap-1.5 text-[11px] text-[#6B7280] pl-1">
-            <span className="tabular-nums">≥${minWeight}B</span>
+          <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#8A919E] border-l border-[#252A34] pl-2.5">
+            <span>≥${minWeight}B</span>
             <input
               type="range"
               min={1}
@@ -520,112 +517,100 @@ export function NetworkCanvas({
               value={minWeight}
               onChange={(e) => setMinWeight(Number(e.target.value))}
               className="w-14"
+              aria-label="Minimum exposure threshold"
             />
           </div>
 
           <button
-            onClick={() => cyRef.current?.fit(undefined, 34)}
-            className="p-1 rounded-md border border-[#E2E6EC] bg-[#FFFFFF] hover:bg-[#F7F8FA] text-[#6B7280] hover:text-[#111827] cursor-pointer"
+            onClick={() => cyRef.current?.fit(undefined, 36)}
+            className="w-6 h-6 flex items-center justify-center rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#8A919E] text-[#8A919E] hover:text-[#E8EAEF] transition-colors duration-150 cursor-pointer"
             title="Fit graph"
           >
-            <Maximize2 className="w-3.5 h-3.5" />
+            <Maximize2 className="w-3 h-3" strokeWidth={1.5} />
           </button>
         </div>
       </div>
 
-      {/* Cytoscape Canvas Surface */}
-      <div className="relative flex-1 min-h-[480px] bg-[#FAFBFD]">
+      {/* Cytoscape Canvas */}
+      <div className="relative flex-1 min-h-0 bg-[#12151B]">
         <div ref={containerRef} className="w-full h-full" />
 
-        {/* Minimal Legend (Top-Left) */}
-        <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1 rounded-lg bg-[#FFFFFF]/95 border border-[#E2E6EC] px-2.5 py-2 text-[11px]">
-          <div className="flex items-center gap-3 text-[#4B5563]">
-            {(
-              [
-                ["HEALTHY", "Healthy"],
-                ["LIQUIDITY_STRESSED", "Stress"],
-                ["UNDERCAPITALIZED", "Undercap"],
-                ["DEFAULTED", "Default"],
-              ] as [InstitutionStatus, string][]
-            ).map(([st, lbl]) => (
-              <span key={st} className="flex items-center gap-1">
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: STATUS_COLORS[st] }}
-                />
-                {lbl}
-              </span>
-            ))}
+        {/* Flat Top-Left Legend */}
+        <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1 rounded-[2px] bg-[#0B0D10] border border-[#252A34] px-2.5 py-2 text-[10px] font-mono uppercase tracking-wider text-[#8A919E]">
+          <div className="flex items-center gap-3">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 border-2 border-[#2E9E6E] bg-[#181C24] inline-block" /> Healthy
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 border-2 border-[#D48A29] bg-[#181C24] inline-block" /> Stress
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 border-2 border-[#D94B43] bg-[#291618] inline-block" /> Default
+            </span>
           </div>
-          <div className="flex items-center gap-3 text-[10px] text-[#6B7280]">
+          <div className="flex items-center gap-3 pt-1 border-t border-[#252A34]">
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-0.5 bg-[#DC2626] inline-block" /> 1st Order
+              <span className="w-2.5 h-0.5 bg-[#D94B43] inline-block" /> 1st
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-0.5 bg-[#D97706] inline-block" /> 2nd Order
+              <span className="w-2.5 h-0.5 bg-[#D48A29] inline-block" /> 2nd
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-0.5 bg-[#2563EB] inline-block" /> 3rd+ Order
+              <span className="w-2.5 h-0.5 bg-[#4F86C6] inline-block" /> 3rd+
             </span>
             <span>Hex: CCP · Diamond: Asset</span>
           </div>
         </div>
 
-        {/* Selected Node Inspector (Bottom-Right) */}
+        {/* Flat Bottom-Right Selected Node Inspector */}
         {selectedInst && (
-          <div className="absolute bottom-3 right-3 w-72 rounded-lg bg-[#FFFFFF] border border-[#E2E6EC] p-3 text-xs">
-            <div className="flex items-start justify-between gap-2">
+          <div className="absolute bottom-3 right-3 w-72 rounded-[2px] bg-[#0B0D10] border border-[#252A34] p-3 text-xs">
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#252A34]">
               <div className="min-w-0">
-                <div className="font-semibold text-[#111827] truncate">
-                  {selectedInst.name}
-                </div>
-                <div className="text-[11px] text-[#6B7280] font-mono tabular-nums">
+                <div className="font-medium text-[#E8EAEF] truncate">{selectedInst.name}</div>
+                <div className="text-[11px] font-mono tabular-nums text-[#8A919E]">
                   {selectedInst.id} · {selectedInst.tier}
                 </div>
               </div>
               <span
-                className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide shrink-0"
+                className="text-[10px] font-mono uppercase tracking-wider shrink-0"
                 style={{
-                  backgroundColor: `${STATUS_COLORS[selectedSnap?.status ?? selectedInst.status]}14`,
-                  color: STATUS_COLORS[selectedSnap?.status ?? selectedInst.status],
+                  color: STATUS_BORDER[selectedSnap?.status ?? selectedInst.status],
                 }}
               >
                 {(selectedSnap?.status ?? selectedInst.status).replace("_", " ")}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 mt-2.5 pt-2.5 border-t border-[#E2E6EC]">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 font-mono tabular-nums">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">Assets</div>
-                <div className="font-mono tabular-nums font-medium text-[#111827]">
+                <div className="text-[10px] uppercase text-[#8A919E]">Assets</div>
+                <div className="text-[#E8EAEF]">
                   ${(selectedSnap?.total_assets ?? selectedInst.total_assets).toFixed(1)}B
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">Equity</div>
-                <div className="font-mono tabular-nums font-medium text-[#111827]">
+                <div className="text-[10px] uppercase text-[#8A919E]">Equity</div>
+                <div className="text-[#E8EAEF]">
                   ${(selectedSnap?.equity ?? selectedInst.equity).toFixed(1)}B
                   {selectedSnap && selectedSnap.equity_loss_pct > 0 && (
-                    <span className="text-[#DC2626] ml-1">
+                    <span className="text-[#D94B43] ml-1">
                       -{selectedSnap.equity_loss_pct.toFixed(1)}%
                     </span>
                   )}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">Lev / LCR</div>
-                <div className="font-mono tabular-nums text-[#374151]">
+                <div className="text-[10px] uppercase text-[#8A919E]">Lev / LCR</div>
+                <div className="text-[#E8EAEF]">
                   {((selectedSnap?.leverage_ratio ?? selectedInst.leverage_ratio) * 100).toFixed(1)}% ·{" "}
                   {((selectedSnap?.lcr ?? selectedInst.lcr) * 100).toFixed(0)}%
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">
-                  DebtRank · Betw
-                </div>
-                <div className="font-mono tabular-nums text-[#374151]">
-                  {(selectedInst.debtrank_score * 100).toFixed(1)}% ·{" "}
-                  {selectedInst.betweenness_centrality.toFixed(3)}
+                <div className="text-[10px] uppercase text-[#8A919E]">DebtRank</div>
+                <div className="text-[#E8EAEF]">
+                  {(selectedInst.debtrank_score * 100).toFixed(1)}%
                 </div>
               </div>
             </div>
@@ -633,38 +618,50 @@ export function NetworkCanvas({
         )}
       </div>
 
-      {/* Bottom Cascade Timeline Scrubber */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-t border-[#E2E6EC] bg-[#FFFFFF]">
-        <div className="flex items-center gap-1">
+      {/* 46px Bottom Timeline Scrubber Strip */}
+      <div className="h-[46px] shrink-0 flex items-center justify-between gap-4 px-4 border-t border-[#252A34] bg-[#0B0D10]">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => onRoundChange(0)}
-            disabled={!simulation}
-            className="p-1.5 rounded-md border border-[#E2E6EC] bg-[#FFFFFF] hover:bg-[#F7F8FA] disabled:opacity-40 text-[#374151] cursor-pointer"
+            disabled={!simulation || currentRound === 0}
+            className="w-7 h-7 flex items-center justify-center rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#8A919E] disabled:opacity-40 text-[#E8EAEF] transition-colors duration-150 cursor-pointer"
             title="Reset to t=0"
           >
-            <SkipBack className="w-3.5 h-3.5" />
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
           <button
             onClick={onTogglePlay}
             disabled={!simulation || totalRounds === 0}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#111827] hover:bg-[#1F2937] disabled:opacity-40 text-[#FFFFFF] font-medium text-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 h-7 rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#4F86C6] disabled:opacity-40 text-[#E8EAEF] font-mono text-[11px] transition-colors duration-150 cursor-pointer"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {isPlaying ? (
+              <Pause className="w-3.5 h-3.5" strokeWidth={1.5} />
+            ) : (
+              <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
+            )}
             {isPlaying ? "Pause" : "Replay"}
+          </button>
+          <button
+            onClick={() => onRoundChange(Math.max(0, currentRound - 1))}
+            disabled={!simulation || currentRound <= 0}
+            className="w-7 h-7 flex items-center justify-center rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#8A919E] disabled:opacity-40 text-[#E8EAEF] transition-colors duration-150 cursor-pointer"
+            title="Step back"
+          >
+            <SkipBack className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
           <button
             onClick={() => onRoundChange(Math.min(totalRounds, currentRound + 1))}
             disabled={!simulation || currentRound >= totalRounds}
-            className="p-1.5 rounded-md border border-[#E2E6EC] bg-[#FFFFFF] hover:bg-[#F7F8FA] disabled:opacity-40 text-[#374151] cursor-pointer"
+            className="w-7 h-7 flex items-center justify-center rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#8A919E] disabled:opacity-40 text-[#E8EAEF] transition-colors duration-150 cursor-pointer"
             title="Step forward"
           >
-            <SkipForward className="w-3.5 h-3.5" />
+            <SkipForward className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
         </div>
 
-        <div className="flex-1 flex items-center gap-3 min-w-[160px]">
-          <span className="text-xs font-mono tabular-nums text-[#111827] font-medium whitespace-nowrap">
-            t = {currentRound} / {totalRounds}
+        <div className="flex-1 flex items-center gap-3 min-w-[140px]">
+          <span className="font-mono tabular-nums text-[11px] text-[#E8EAEF] whitespace-nowrap">
+            t = {String(currentRound).padStart(2, "0")} / {String(totalRounds).padStart(2, "0")}
           </span>
           <input
             type="range"
@@ -674,16 +671,17 @@ export function NetworkCanvas({
             disabled={!simulation}
             onChange={(e) => onRoundChange(Number(e.target.value))}
             className="w-full"
+            aria-label="Cascade round timeline"
           />
         </div>
 
         {currentSnap && (
-          <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
-            <span className="text-[#DC2626] font-medium">
+          <div className="hidden lg:flex items-center gap-4 font-mono tabular-nums text-[11px] whitespace-nowrap">
+            <span className="text-[#D94B43]">
               Loss ${currentSnap.cumulative_equity_loss.toFixed(1)}B
             </span>
-            <span className="text-[#4B5563]">
-              Defaults <strong className="text-[#111827]">{currentSnap.default_count}</strong>
+            <span className="text-[#8A919E]">
+              Defaults <strong className="text-[#E8EAEF]">{currentSnap.default_count}</strong>
             </span>
           </div>
         )}

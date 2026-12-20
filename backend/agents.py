@@ -362,116 +362,120 @@ def run_gemini_agent(
         nonlocal latest_baseline, latest_optimization, citations
         t0 = time.perf_counter()
 
-        if name == "run_stress_simulation":
-            shocks = _parse_shocks(args.get("shocks", []))
-            spec = ShockSpec(name=args.get("name", "Gemini Stress Scenario"), shocks=shocks)
-            res = run_simulation(network, spec)
-            save_run_fn(res)
-            latest_baseline = res
-            citations = _extract_citations(res, network)
-            out = _summarize_run(res)
-            summary = f"Loss ${res.metrics.total_equity_destroyed:.1f}B ({res.metrics.default_count} defaults, CAF {res.metrics.contagion_amplification_factor:.2f}x)"
+        try:
+            if name == "run_stress_simulation":
+                shocks = _parse_shocks(args.get("shocks", []))
+                spec = ShockSpec(name=args.get("name", "Gemini Stress Scenario"), shocks=shocks)
+                res = run_simulation(network, spec)
+                save_run_fn(res)
+                latest_baseline = res
+                citations = _extract_citations(res, network)
+                out = _summarize_run(res)
+                summary = f"Loss ${res.metrics.total_equity_destroyed:.1f}B ({res.metrics.default_count} defaults, CAF {res.metrics.contagion_amplification_factor:.2f}x)"
 
-        elif name == "optimize_containment_budget":
-            shocks = _parse_shocks(args.get("shocks", []))
-            spec = ShockSpec(name=args.get("shock_name", "Scenario"), shocks=shocks)
-            b = float(args.get("budget", budget))
-            opt = optimize_intervention(network, spec, budget=b)
-            save_run_fn(opt.baseline)
-            for c in opt.candidates:
-                save_run_fn(c)
-            if latest_baseline is None:
-                latest_baseline = opt.baseline
-                citations = _extract_citations(opt.baseline, network)
-            latest_optimization = opt
-            out = {
-                "best_policy_name": opt.best_policy_name,
-                "best_roi": opt.best_roi,
-                "baseline_loss_B": opt.baseline.metrics.total_equity_destroyed,
-                "baseline_defaults": opt.baseline.metrics.default_count,
-                "strategies": [d.model_dump() for d in opt.deltas],
-            }
-            summary = f"Best '{opt.best_policy_name}' (ROI {opt.best_roi:.2f}x under ${b:.0f}B)"
-
-        elif name == "compare_policy_interventions":
-            shocks = _parse_shocks(args.get("shocks", []))
-            spec = ShockSpec(name=args.get("shock_name", "Scenario"), shocks=shocks)
-            pol_items = [
-                InterventionItem(
-                    intervention_type=InterventionType(it["intervention_type"]),
-                    target_ids=it.get("target_ids") or [],
-                    target_tiers=it.get("target_tiers") or [],
-                    target_assets=it.get("target_assets") or [],
-                    budget=float(it.get("budget", budget)),
-                    activation_round=int(it.get("activation_round", 0)),
-                )
-                for it in args.get("interventions", [])
-            ]
-            pol = InterventionSpec(name=args.get("policy_name", "Custom Policy"), interventions=pol_items)
-            cmp_res = compare_interventions(network, spec, [pol])
-            save_run_fn(cmp_res.baseline)
-            for c in cmp_res.candidates:
-                save_run_fn(c)
-            latest_optimization = cmp_res
-            if latest_baseline is None:
-                latest_baseline = cmp_res.baseline
-                citations = _extract_citations(cmp_res.baseline, network)
-            d = cmp_res.deltas[0]
-            out = d.model_dump()
-            summary = f"Saved ${d.losses_prevented:.1f}B ({d.defaults_prevented} defaults, ROI {d.containment_roi:.2f}x)"
-
-        elif name == "run_monte_carlo_var":
-            shocks = _parse_shocks(args.get("shocks", []))
-            spec = ShockSpec(name="MC Probe", shocks=shocks)
-            n_runs = max(20, min(200, int(args.get("n_runs", 100))))
-            mc = run_monte_carlo(network, spec, n_runs=n_runs, seed=42)
-            out = {
-                "n_runs": mc.n_runs,
-                "mean_loss_B": mc.mean_loss,
-                "var_95_B": mc.var_95,
-                "cvar_99_B": mc.cvar_99,
-                "mean_defaults": mc.mean_defaults,
-                "top_default_prob_nodes": [p.model_dump() for p in mc.node_default_probs[:5]],
-            }
-            summary = f"{mc.n_runs} runs: 95% VaR ${mc.var_95:.1f}B, 99% CVaR ${mc.cvar_99:.1f}B"
-
-        elif name == "inspect_institution_balance_sheet":
-            iid = str(args.get("institution_id", ""))
-            node = next((n for n in network.nodes if n.id == iid), None)
-            if node is None:
-                out = {"error": f"Institution '{iid}' not found."}
-                summary = f"Not found: {iid}"
-            else:
-                credit_out = [
-                    {"to": e.target, "amount_B": e.weight}
-                    for e in network.edges
-                    if e.source == iid and e.layer == EdgeLayer.INTERBANK_CREDIT
-                ]
-                credit_in = [
-                    {"from": e.source, "amount_B": e.weight}
-                    for e in network.edges
-                    if e.target == iid and e.layer == EdgeLayer.INTERBANK_CREDIT
-                ]
+            elif name == "optimize_containment_budget":
+                shocks = _parse_shocks(args.get("shocks", []))
+                spec = ShockSpec(name=args.get("shock_name", "Scenario"), shocks=shocks)
+                b = float(args.get("budget", budget))
+                opt = optimize_intervention(network, spec, budget=b)
+                save_run_fn(opt.baseline)
+                for c in opt.candidates:
+                    save_run_fn(c)
+                if latest_baseline is None:
+                    latest_baseline = opt.baseline
+                    citations = _extract_citations(opt.baseline, network)
+                latest_optimization = opt
                 out = {
-                    "id": node.id,
-                    "name": node.name,
-                    "tier": node.tier.value,
-                    "total_assets_B": round(node.total_assets, 2),
-                    "equity_B": round(node.equity, 2),
-                    "leverage_ratio": round(node.leverage_ratio, 4),
-                    "lcr": round(node.lcr, 3),
-                    "uninsured_deposits_B": round(node.uninsured_deposits, 2),
-                    "wholesale_funding_B": round(node.wholesale_funding, 2),
-                    "securities_B": node.securities,
-                    "debtrank_score": node.debtrank_score,
-                    "betweenness_centrality": node.betweenness_centrality,
-                    "top_credit_exposures_out": sorted(credit_out, key=lambda x: x["amount_B"], reverse=True)[:5],
-                    "top_credit_exposures_in": sorted(credit_in, key=lambda x: x["amount_B"], reverse=True)[:5],
+                    "best_policy_name": opt.best_policy_name,
+                    "best_roi": opt.best_roi,
+                    "baseline_loss_B": opt.baseline.metrics.total_equity_destroyed,
+                    "baseline_defaults": opt.baseline.metrics.default_count,
+                    "strategies": [d.model_dump() for d in opt.deltas],
                 }
-                summary = f"{node.id}: Assets ${node.total_assets:.0f}B, Eq ${node.equity:.1f}B, DR {node.debtrank_score:.2f}"
-        else:
-            out = {"error": f"Unknown tool: {name}"}
-            summary = f"Unknown tool: {name}"
+                summary = f"Best '{opt.best_policy_name}' (ROI {opt.best_roi:.2f}x under ${b:.0f}B)"
+
+            elif name == "compare_policy_interventions":
+                shocks = _parse_shocks(args.get("shocks", []))
+                spec = ShockSpec(name=args.get("shock_name", "Scenario"), shocks=shocks)
+                pol_items = [
+                    InterventionItem(
+                        intervention_type=InterventionType(it["intervention_type"]),
+                        target_ids=it.get("target_ids") or [],
+                        target_tiers=it.get("target_tiers") or [],
+                        target_assets=it.get("target_assets") or [],
+                        budget=float(it.get("budget", budget)),
+                        activation_round=int(it.get("activation_round", 0)),
+                    )
+                    for it in args.get("interventions", [])
+                ]
+                pol = InterventionSpec(name=args.get("policy_name", "Custom Policy"), interventions=pol_items)
+                cmp_res = compare_interventions(network, spec, [pol])
+                save_run_fn(cmp_res.baseline)
+                for c in cmp_res.candidates:
+                    save_run_fn(c)
+                latest_optimization = cmp_res
+                if latest_baseline is None:
+                    latest_baseline = cmp_res.baseline
+                    citations = _extract_citations(cmp_res.baseline, network)
+                d = cmp_res.deltas[0]
+                out = d.model_dump()
+                summary = f"Saved ${d.losses_prevented:.1f}B ({d.defaults_prevented} defaults, ROI {d.containment_roi:.2f}x)"
+
+            elif name == "run_monte_carlo_var":
+                shocks = _parse_shocks(args.get("shocks", []))
+                spec = ShockSpec(name="MC Probe", shocks=shocks)
+                n_runs = max(20, min(200, int(args.get("n_runs", 100))))
+                mc = run_monte_carlo(network, spec, n_runs=n_runs, seed=42)
+                out = {
+                    "n_runs": mc.n_runs,
+                    "mean_loss_B": mc.mean_loss,
+                    "var_95_B": mc.var_95,
+                    "cvar_99_B": mc.cvar_99,
+                    "mean_defaults": mc.mean_defaults,
+                    "top_default_prob_nodes": [p.model_dump() for p in mc.node_default_probs[:5]],
+                }
+                summary = f"{mc.n_runs} runs: 95% VaR ${mc.var_95:.1f}B, 99% CVaR ${mc.cvar_99:.1f}B"
+
+            elif name == "inspect_institution_balance_sheet":
+                iid = str(args.get("institution_id", ""))
+                node = next((n for n in network.nodes if n.id == iid), None)
+                if node is None:
+                    out = {"error": f"Institution '{iid}' not found."}
+                    summary = f"Not found: {iid}"
+                else:
+                    credit_out = [
+                        {"to": e.target, "amount_B": e.weight}
+                        for e in network.edges
+                        if e.source == iid and e.layer == EdgeLayer.INTERBANK_CREDIT
+                    ]
+                    credit_in = [
+                        {"from": e.source, "amount_B": e.weight}
+                        for e in network.edges
+                        if e.target == iid and e.layer == EdgeLayer.INTERBANK_CREDIT
+                    ]
+                    out = {
+                        "id": node.id,
+                        "name": node.name,
+                        "tier": node.tier.value,
+                        "total_assets_B": round(node.total_assets, 2),
+                        "equity_B": round(node.equity, 2),
+                        "leverage_ratio": round(node.leverage_ratio, 4),
+                        "lcr": round(node.lcr, 3),
+                        "uninsured_deposits_B": round(node.uninsured_deposits, 2),
+                        "wholesale_funding_B": round(node.wholesale_funding, 2),
+                        "securities_B": node.securities,
+                        "debtrank_score": node.debtrank_score,
+                        "betweenness_centrality": node.betweenness_centrality,
+                        "top_credit_exposures_out": sorted(credit_out, key=lambda x: x["amount_B"], reverse=True)[:5],
+                        "top_credit_exposures_in": sorted(credit_in, key=lambda x: x["amount_B"], reverse=True)[:5],
+                    }
+                    summary = f"{node.id}: Assets ${node.total_assets:.0f}B, Eq ${node.equity:.1f}B, DR {node.debtrank_score:.2f}"
+            else:
+                out = {"error": f"Unknown tool: {name}"}
+                summary = f"Unknown tool: {name}"
+        except Exception as exc:
+            out = {"error": f"{type(exc).__name__}: {exc}"}
+            summary = f"Tool input error ({type(exc).__name__}); returned to model for self-correction"
 
         tools_called.append(
             ToolCallRecord(

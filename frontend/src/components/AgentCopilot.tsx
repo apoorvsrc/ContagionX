@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, Loader2, Send } from "lucide-react";
+import { Download, Send } from "lucide-react";
 import type { AgentAnalysisResponse } from "../types";
 
 interface AgentCopilotProps {
@@ -14,16 +14,16 @@ interface AgentCopilotProps {
   onExportBrief: () => void;
 }
 
-function renderMarkdownBlocks(md: string) {
+function renderExecutiveMemo(md: string) {
   const lines = md.split("\n");
   return lines.map((line, i) => {
     const trimmed = line.trim();
-    if (!trimmed) return <div key={i} className="h-1.5" />;
+    if (!trimmed) return <div key={i} className="h-2" />;
     if (trimmed.startsWith("### ")) {
       return (
         <h4
           key={i}
-          className="text-[11px] font-semibold uppercase tracking-wider text-[#111827] mt-2"
+          className="text-[11px] font-mono uppercase tracking-wider text-[#8A919E] pt-3 mt-2 border-t border-[#252A34]"
         >
           {trimmed.slice(4)}
         </h4>
@@ -33,7 +33,7 @@ function renderMarkdownBlocks(md: string) {
       return (
         <h3
           key={i}
-          className="text-xs font-semibold text-[#111827] mt-2.5 pb-1 border-b border-[#E2E6EC]"
+          className="font-display text-[16px] font-medium text-[#E8EAEF] pt-3 mt-2 border-t border-[#252A34]"
         >
           {trimmed.replace(/^#+\s*/, "")}
         </h3>
@@ -41,14 +41,17 @@ function renderMarkdownBlocks(md: string) {
     }
     if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
       return (
-        <div key={i} className="flex gap-2 text-xs text-[#374151] leading-relaxed pl-1">
-          <span className="text-[#9CA3AF]">•</span>
+        <div
+          key={i}
+          className="flex gap-2 text-xs text-[#E8EAEF] leading-relaxed max-w-[65ch] pl-1"
+        >
+          <span className="font-mono text-[#8A919E]">—</span>
           <span>{trimmed.slice(2).replace(/\*\*/g, "")}</span>
         </div>
       );
     }
     return (
-      <p key={i} className="text-xs text-[#374151] leading-relaxed">
+      <p key={i} className="text-xs text-[#E8EAEF] leading-relaxed max-w-[65ch]">
         {trimmed.replace(/\*\*/g, "")}
       </p>
     );
@@ -75,57 +78,56 @@ export function AgentCopilot({
   };
 
   return (
-    <div className="flex flex-col divide-y divide-[#E2E6EC] bg-[#FFFFFF]">
-      {/* Header Controls */}
-      <div className="p-4 flex items-center justify-between gap-2">
+    <div className="flex flex-col bg-[#12151B]">
+      {/* Header Band */}
+      <section className="p-4 border-b border-[#252A34] bg-[#0B0D10] flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-            Risk Attribution &amp; Brief
+          <h3 className="font-display text-[16px] font-medium text-[#E8EAEF]">
+            Causal Attribution &amp; Policy Brief
           </h3>
-          <div className="text-[11px] font-mono tabular-nums text-[#6B7280] mt-0.5">
-            {geminiConfigured ? `Live ${geminiModel}` : "GEMINI_API_KEY not set"}
+          <div className="text-[10px] font-mono uppercase tracking-wider text-[#8A919E] mt-0.5">
+            {geminiConfigured ? `Model: ${geminiModel}` : "GEMINI_API_KEY not configured"}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             disabled={isLoading || !geminiConfigured}
             onClick={onAnalyzeCurrentRun}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#111827] hover:bg-[#1F2937] disabled:opacity-40 text-[#FFFFFF] font-medium text-xs transition cursor-pointer"
+            className="px-2.5 py-1.5 rounded-[2px] bg-[#4F86C6] hover:bg-[#3F73B0] disabled:opacity-40 text-[#0B0D10] font-semibold text-xs transition-colors duration-150 cursor-pointer"
           >
-            {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Generate Brief
+            {isLoading ? "Computing..." : "Generate Brief"}
           </button>
 
           {analysis && (
             <button
               onClick={onExportBrief}
-              className="flex items-center gap-1 px-2 py-1.5 rounded-md border border-[#E2E6EC] bg-[#F7F8FA] hover:bg-[#F1F3F6] text-[#111827] text-xs font-medium transition cursor-pointer"
+              className="w-7 h-7 flex items-center justify-center rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#8A919E] text-[#E8EAEF] transition-colors duration-150 cursor-pointer"
               title="Export Markdown Crisis Briefing"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Honest 503 / Configuration Notice when GEMINI_API_KEY is absent */}
+      {/* Honest Missing-Key Notice (Preserved v5 feature) */}
       {!geminiConfigured && (
-        <div className="p-4 bg-[#F7F8FA] text-xs text-[#4B5563] leading-relaxed">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#D97706] mb-1">
+        <section className="p-4 border-b border-[#252A34] bg-[#0B0D10] text-xs text-[#8A919E] leading-relaxed max-w-[65ch]">
+          <div className="text-[11px] font-mono uppercase tracking-wider text-[#D48A29] mb-1">
             Gemini API Key Required for Live Briefs
           </div>
-          Set <code className="font-mono text-[#111827]">GEMINI_API_KEY</code> in{" "}
-          <code className="font-mono text-[#111827]">backend/.env</code> and restart FastAPI to
-          enable live Google Gemini tool-calling attribution. All quantitative simulations,
-          Monte Carlo VaR, and A/B Containment endpoints remain 100% operational.
-        </div>
+          Set <code className="font-mono text-[#E8EAEF]">GEMINI_API_KEY</code> in{" "}
+          <code className="font-mono text-[#E8EAEF]">backend/.env</code> and restart FastAPI to
+          enable live Google Gemini tool-calling attribution. Pure quantitative simulations,
+          Monte Carlo VaR, and A/B Containment remain 100% operational.
+        </section>
       )}
 
       {analysis ? (
         <>
-          {/* Subtle Mono Live Gemini Verification Telemetry Strip */}
-          <div className="px-4 py-2 bg-[#F7F8FA] font-mono tabular-nums text-[10px] uppercase tracking-wider text-[#4B5563] flex flex-wrap items-center justify-between gap-2">
+          {/* Live Gemini Verification Telemetry Strip (Preserved v5 feature) */}
+          <div className="px-4 py-2 border-b border-[#252A34] bg-[#0B0D10] font-mono tabular-nums text-[10px] uppercase tracking-wider text-[#8A919E] flex flex-wrap items-center justify-between gap-2">
             <span>
               {analysis.telemetry.model.toUpperCase()} ·{" "}
               {analysis.telemetry.tools_called.length} TOOL CALL
@@ -133,79 +135,79 @@ export function AgentCopilot({
               {Math.round(analysis.telemetry.latency_ms).toLocaleString()}MS ·{" "}
               {analysis.telemetry.total_tokens.toLocaleString()} TOKENS
             </span>
-            <span className="text-[#059669] font-semibold">LIVE</span>
+            <span className="text-[#2E9E6E] font-semibold">LIVE</span>
           </div>
 
-          {/* Executed Python Engine Tool Calls */}
+          {/* 01 Live Engine Tool Executions (Hairline rows, no cards) */}
           {analysis.telemetry.tools_called.length > 0 && (
-            <div className="p-4 flex flex-col gap-1.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1">
-                Live Engine Tool Executions
+            <section className="p-4 border-b border-[#252A34]">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-[#8A919E] mb-2">
+                01 Live Engine Tool Executions
               </div>
-              {analysis.telemetry.tools_called.map((tc, idx) => (
-                <div
-                  key={`${tc.name}-${idx}`}
-                  className="rounded border border-[#E2E6EC] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px]"
-                >
-                  <div className="flex items-center justify-between font-mono tabular-nums">
-                    <span className="font-semibold text-[#111827]">{tc.name}</span>
-                    <span className="text-[#6B7280]">{tc.duration_ms.toFixed(0)}ms</span>
+              <div className="flex flex-col divide-y divide-[#252A34] border-t border-b border-[#252A34]">
+                {analysis.telemetry.tools_called.map((tc, idx) => (
+                  <div key={`${tc.name}-${idx}`} className="py-1.5 text-[11px]">
+                    <div className="flex items-center justify-between font-mono tabular-nums">
+                      <span className="font-medium text-[#E8EAEF]">{tc.name}</span>
+                      <span className="text-[#8A919E]">{tc.duration_ms.toFixed(0)}ms</span>
+                    </div>
+                    <div className="text-[#8A919E] mt-0.5">{tc.summary}</div>
                   </div>
-                  <div className="text-[#4B5563] mt-0.5">{tc.summary}</div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </section>
           )}
 
-          {/* Clickable Grounded Citations */}
+          {/* 02 Clickable Grounded Node Citations */}
           {analysis.citations.length > 0 && (
-            <div className="p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
-                Cited Cascade Nodes (Click to Focus)
+            <section className="p-4 border-b border-[#252A34]">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-[#8A919E] mb-2">
+                02 Cited Institutions (Click to Focus)
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {analysis.citations.map((c, idx) => (
                   <button
                     key={`${c.node_id}-${c.round}-${idx}`}
                     onClick={() => onCiteNodeClick(c.node_id, c.round)}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-[#E2E6EC] bg-[#F7F8FA] hover:border-[#2563EB] hover:bg-[#2563EB]/5 text-[11px] transition cursor-pointer"
-                    title={c.note}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-[2px] border border-[#252A34] bg-[#181C24] hover:border-[#4F86C6] font-mono tabular-nums text-[11px] transition-colors duration-150 cursor-pointer"
+                    title={`${c.node_name} · ${c.note}`}
                   >
-                    <span className="font-mono tabular-nums font-semibold text-[#111827]">
-                      {c.node_id}
-                    </span>
-                    <span className="text-[#6B7280] font-mono tabular-nums">R{c.round}</span>
-                    <span className="font-mono tabular-nums font-medium text-[#DC2626]">
-                      ${c.amount.toFixed(1)}B
-                    </span>
+                    <span className="font-semibold text-[#E8EAEF]">{c.node_id}</span>
+                    <span className="text-[#8A919E]">R{c.round}</span>
+                    <span className="text-[#D94B43]">-${c.amount.toFixed(1)}B ↗</span>
                   </button>
                 ))}
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Multi-Turn Grounded Brief Thread */}
-          <div className="p-4 flex flex-col gap-4">
+          {/* 03 Multi-Turn Executive Brief Thread */}
+          <section className="p-4 border-b border-[#252A34] flex flex-col gap-4">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-[#8A919E]">
+              03 Executive Brief
+            </div>
             {history.map((turn, idx) => (
-              <div key={`${turn.interaction_id}-${idx}`} className="flex flex-col gap-1.5">
+              <article key={`${turn.interaction_id}-${idx}`} className="flex flex-col gap-1">
                 {idx > 0 && (
-                  <div className="pt-3 border-t border-[#E2E6EC]">
-                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280]">
-                      Follow-Up Query
+                  <div className="pt-3 mt-2 border-t border-[#252A34]">
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#8A919E]">
+                      Follow-Up Inquiry
                     </div>
-                    <div className="text-xs font-medium text-[#111827] mt-0.5">{turn.prompt}</div>
+                    <div className="text-xs font-medium text-[#E8EAEF] mt-0.5 max-w-[65ch]">
+                      {turn.prompt}
+                    </div>
                   </div>
                 )}
                 <div className="flex flex-col gap-1">
-                  {renderMarkdownBlocks(turn.narrative_markdown)}
+                  {renderExecutiveMemo(turn.narrative_markdown)}
                 </div>
-              </div>
+              </article>
             ))}
-          </div>
+          </section>
 
-          {/* Stateful Multi-Turn Follow-Up Bar (previous_interaction_id) */}
-          <div className="p-4 bg-[#F7F8FA]">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
+          {/* Stateful Follow-Up Investigation (previous_interaction_id) */}
+          <section className="p-4 bg-[#0B0D10]">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-[#8A919E] mb-2">
               Stateful Follow-Up Investigation
             </div>
             <div className="flex gap-1.5">
@@ -217,28 +219,24 @@ export function AgentCopilot({
                   if (e.key === "Enter") handleSendFollowUp();
                 }}
                 placeholder="e.g., Cut bailout budget in half and intervene at round 2..."
-                className="flex-1 rounded-md bg-[#FFFFFF] border border-[#E2E6EC] px-2.5 py-1.5 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#2563EB]"
+                className="flex-1 rounded-[2px] bg-[#12151B] border border-[#252A34] px-2.5 py-1.5 text-xs text-[#E8EAEF] placeholder:text-[#59606E]"
               />
               <button
                 disabled={isLoading || !followUpText.trim() || !geminiConfigured}
                 onClick={handleSendFollowUp}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-40 text-[#FFFFFF] text-xs font-medium cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] bg-[#4F86C6] hover:bg-[#3F73B0] disabled:opacity-40 text-[#0B0D10] font-semibold text-xs transition-colors duration-150 cursor-pointer"
               >
-                {isLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
+                <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
                 Ask
               </button>
             </div>
-          </div>
+          </section>
         </>
       ) : (
-        <div className="p-8 text-center text-xs text-[#6B7280]">
-          Run a scenario query in the left rail or click{" "}
-          <strong className="text-[#111827]">Generate Brief</strong> to invoke live Google Gemini
-          tool-calling attribution against the quantitative engine.
+        <div className="p-6 text-xs text-[#8A919E] leading-relaxed max-w-[65ch]">
+          Run a scenario query in the left rail or select{" "}
+          <span className="font-medium text-[#E8EAEF]">Generate Brief</span> to execute live Google
+          Gemini tool-calling attribution against the quantitative engine.
         </div>
       )}
     </div>

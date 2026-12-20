@@ -311,6 +311,19 @@ def agents_analyze(req: AgentAnalyzeRequest) -> AgentAnalysisResponse:
         )
     except GeminiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+        exc_name = type(exc).__name__
+        logger.warning("Upstream Gemini API failure (%s, status=%s)", exc_name, status_code)
+        if status_code == 429 or "RateLimit" in exc_name or "ResourceExhausted" in exc_name:
+            raise HTTPException(
+                status_code=429,
+                detail="Gemini API rate limit or quota exceeded. Please retry shortly.",
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail="Upstream Gemini API request failed. Please retry.",
+        ) from exc
 
 
 # ---------- Same-Origin Production Frontend Serving (Cloud Run / Single Container) ----------
