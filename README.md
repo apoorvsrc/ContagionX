@@ -8,18 +8,153 @@ ContagionX is an interactive systemic financial risk simulation and crisis-conta
 
 ## Live Demo (Google Cloud Run)
 
-- **Hosted Workstation URL:** `https://contagionx-832782098310.asia-south1.run.app/` *(update with your deployed Cloud Run URL)*
-- **Health Check:** `GET /api/health`
-- **API Docs:** `GET /docs`
+- **Hosted Workstation URL:** [https://contagionx-832782098310.asia-south1.run.app/](https://contagionx-832782098310.asia-south1.run.app/)
+- **Health Check:** [GET /api/health](https://contagionx-832782098310.asia-south1.run.app/api/health)
+- **Interactive API Docs:** [GET /docs](https://contagionx-832782098310.asia-south1.run.app/docs)
 
 ---
 
-## Architecture
+## System Architecture & Data Flow
+
+ContagionX separates **deterministic/stochastic financial mathematics** from **AI reasoning**. Google Gemini never fabricates financial figures—it orchestrates live Python simulation tools via the Interactions API and synthesizes grounded, citation-backed risk briefs.
+
+```mermaid
+flowchart TB
+    subgraph Client["Workstation UI (Vite + React + Cytoscape.js + Recharts)"]
+        UI_Ctrl["Shock Studio & NL Scenario Query"]
+        UI_Graph["28-Node Core-Periphery Canvas & Replay"]
+        UI_Inspect["Telemetry, A/B Containment & Risk Brief"]
+    end
+
+    subgraph CloudRun["Single-Container FastAPI Server (Google Cloud Run :8080)"]
+        API["FastAPI Gateway (/api/* + Same-Origin Static SPA)"]
+        Store["In-Memory NetworkStore (24 Institutions + 4 Asset Pools)"]
+    end
+
+    subgraph Quant["Quantitative Contagion & Optimization Core (Python / NumPy)"]
+        Twin["Core-Periphery Digital Twin (seed=42)"]
+        Sim["Multi-Channel Contagion Engine"]
+        Opt["Counterfactual A/B & Greedy ROI Optimizer"]
+        MC["200-Run Monte Carlo VaR / CVaR Engine"]
+    end
+
+    subgraph Gemini["Google Gemini Interactions API (google-genai >= 3.8.0)"]
+        Agent["gemini-helium Tool-Calling Analyst (Stateful previous_interaction_id)"]
+    end
+
+    UI_Ctrl & UI_Graph & UI_Inspect <--> API
+    API <--> Store
+    API <--> Quant
+    API <--> Agent
+    Agent -- "Live function_call / function_result" --> Sim
+    Agent -- "Live function_call / function_result" --> Opt
+    Agent -- "Live function_call / function_result" --> MC
+    Twin --> Sim
+    Opt --> Sim
+    MC --> Sim
+```
+
+### Multi-Channel Contagion Simulation Loop
+
+Each stress run executes discrete rounds $r = 1, \dots, T_{\max}$ until clearing equilibrium, decomposing losses into **1st-order (exogenous)**, **2nd-order (immediate spillover)**, and **3rd+-order (cascading feedback)** channels while asserting exact balance-sheet conservation at every step.
+
+```mermaid
+flowchart TD
+    Start["t = 0: Calibrated 28-Node Network (A = L + E)"] --> Round["Start Round r"]
+    Round --> Exog["1. Exogenous Shocks (Rates, Asset Crash, Default, Run, Freeze)"]
+    Exog --> Recap["Policy Hook: Equity Recapitalization"]
+    Recap --> Runs["2. Endogenous Uninsured Deposit Runs & Wholesale Funding Freeze"]
+    Runs --> Liq["3. Pecking-Order Asset Liquidation (Policy Hook: Central Bank ELA)"]
+    Liq --> FireSale["4. Exponential Fire-Sale Price Spiral (Policy Hook: Asset Purchase QE)"]
+    FireSale --> Clear["5. Eisenberg-Noe Interbank Clearing (Rogers-Veraart alpha = beta = 0.85)"]
+    Clear --> DebtRank["6. Pre-Default Distress Propagation (Differential DebtRank CVA)"]
+    DebtRank --> Invariant["Assert Accounting Identity (Assets = Liabilities + Equity)"]
+    Invariant --> Check{"New Defaults, Distress, or Equity Delta > eps?"}
+    Check -- "Yes (r < T_max)" --> Round
+    Check -- "No (Equilibrium Reached)" --> Out["Output Round Snapshots, Cascade Paths & Systemic KPIs"]
+```
+
+### Live Google Gemini Tool-Calling Workflow
+
+```mermaid
+sequenceDiagram
+    participant User as Risk Analyst
+    participant UI as Workstation UI
+    participant API as FastAPI (/api/agents/analyze)
+    participant Gem as Gemini Interactions API (gemini-helium)
+    participant Eng as Quantitative Python Engine
+
+    User->>UI: Enter stress scenario or click Generate Brief
+    UI->>API: POST /api/agents/analyze (prompt / run_id / previous_interaction_id)
+    API->>Gem: client.interactions.create(model, tools, input)
+    loop Up to 8 Autonomous Tool Turns
+        Gem-->>API: function_call (run_stress_simulation / optimize_containment_budget / ...)
+        API->>Eng: Execute exact NumPy clearing, fire-sale & ROI math
+        Eng-->>API: Verified JSON telemetry & node rankings
+        API->>Gem: function_result (linked via previous_interaction_id)
+    end
+    Gem-->>API: Grounded Executive Risk Brief + causal citations
+    API-->>UI: Narrative, clickable node citations & live token/latency telemetry
+```
+
+---
+
+## Quantitative Risk Formulations
+
+### 1. Balance-Sheet Conservation Invariant
+Every institution $i \in \{1, \dots, 24\}$ satisfies strict accounting conservation at every round $t$:
+
+$$A_i(t) = L_i(t) + E_i(t)$$
+
+$$A_i = C_i + \sum_{j} L_{ij} + \sum_{k} A_{i,k} + R_i, \qquad L_i = D_i^{\text{ins}} + D_i^{\text{unins}} + \sum_{j} L_{ji} + F_i$$
+
+where $C_i$ is liquid cash, $L_{ij}$ is bilateral interbank lending, $A_{i,k}$ is holdings in shared tradable asset class $k$, $R_i$ is retail/corporate loans, $D_i^{\text{ins}} / D_i^{\text{unins}}$ are insured/uninsured deposits, and $F_i$ is wholesale repo funding.
+
+### 2. Interest-Rate Duration Shock
+An exogenous interest-rate increase $\Delta r$ inflicts mark-to-market duration losses on marketable securities $A_{i,k}$ scaled by modified duration $D_k$ and tier unhedged exposure factor $\eta_{\text{tier}(i)}$:
+
+$$\Delta A_{i,k} = -A_{i,k} \cdot \min\!\Big(0.48,\; D_k \cdot \Delta r \cdot \eta_{\text{tier}(i)}\Big)$$
+
+### 3. Equity-Linked Uninsured Deposit Runs
+Relative equity impairment $h_i(t)$ triggers endogenous uninsured deposit outflows once confidence crosses threshold $\tau_{\text{run}}$ (unless halted by a central-bank Deposit Backstop):
+
+$$h_i(t) = \operatorname{clip}\!\left(\frac{E_i(0) - E_i(t)}{E_i(0)},\; 0,\; 1\right), \qquad \rho_i(h_i) = \min\!\Big(0.85,\; \lambda \cdot \max\!\big(0,\; h_i - \tau_{\text{run}}\big)\Big)$$
+
+### 4. Indirect Contagion — Exponential Fire-Sale Price Spiral
+When outflows exceed cash $C_i$ and Emergency Liquidity Assistance (ELA), institutions liquidate shared securities in pecking order. Net forced sales $Q_k^{\text{net}}(t)$ (after any central-bank Asset Purchase QE absorption $Q_k^{\text{QE}}$) depress asset $k$'s market price and immediately impair **all** institutions holding asset $k$:
+
+$$Q_k^{\text{net}}(t) = \max\!\big(0,\; Q_k(t) - Q_k^{\text{QE}}(t)\big)$$
+
+$$P_k(t+1) = P_k(t) \cdot \max\!\left(0.45,\; \exp\!\left(-\gamma_k \cdot \frac{Q_k^{\text{net}}(t)}{\text{ADV}_k}\right)\right)$$
+
+$$\Delta E_j^{\text{FS}}(t) = A_{j,k}(t) \cdot \left(\frac{P_k(t+1)}{P_k(t)} - 1\right)$$
+
+### 5. Direct Solvency Clearing — Eisenberg–Noe & Rogers–Veraart
+Given interbank obligation matrix $O_{ij} = L_{ji}$, total obligations $\bar{p}_i = \sum_j O_{ij}$, relative liability matrix $\Pi_{ij} = O_{ij}/\bar{p}_i$, and external net assets $e_i$, the fixed-point clearing payment vector $p^*$ incorporates bankruptcy deadweight friction ($\alpha = \beta = 0.85$):
+
+$$p_i^* = \begin{cases} \bar{p}_i & \text{if } e_i + \sum_{j} \Pi_{ji} p_j^* \ge \bar{p}_i \\ \min\!\Big(\bar{p}_i,\; \max\!\big(0,\; \alpha \max(e_i, 0) + \beta \sum_{j} \Pi_{ji} p_j^*\big)\Big) & \text{otherwise} \end{cases}$$
+
+### 6. Pre-Default Distress Propagation — Differential DebtRank
+To capture credit valuation deterioration before outright insolvency, incremental counterparty distress propagates through the interbank leverage matrix $W_{ij} = \min(1, L_{ij} / E_i(0))$:
+
+$$h_i(t+1) = \min\!\left(1,\; h_i(t) + \sum_{j} W_{ij} \cdot \max\!\big(0,\; h_j(t) - h_j(t-1)\big)\right)$$
+
+### 7. Systemic Risk & Crisis-Containment KPIs
+
+$$\text{Contagion Amplification Factor (CAF)} = \frac{\text{Total Systemic Equity Destroyed}}{\text{Initial Exogenous Shock Loss}}$$
+
+$$\text{Containment ROI} = \frac{\text{Systemic Loss}_{\text{baseline}} - \text{Systemic Loss}_{\text{policy}}}{\text{Public Capital Deployed}}$$
+
+$$\text{VaR}_{95} = \operatorname{Quantile}_{0.95}(\mathcal{L}), \qquad \text{CVaR}_{99} = \mathbb{E}\!\left[\mathcal{L} \;\middle|\; \mathcal{L} \ge \text{VaR}_{99}\right]$$
+
+---
+
+## Repository Structure
 
 ```text
 contagionx/
 ├── backend/
-│   ├── main.py                # FastAPI REST gateway (7 endpoints, CORS-hardened, in-memory NetworkStore)
+│   ├── main.py                # FastAPI REST gateway (8 endpoints, CORS-hardened, in-memory NetworkStore)
 │   ├── schemas.py             # Strict Pydantic v2 balance-sheet, shock, intervention, and telemetry models
 │   ├── network_generator.py   # Seeded 28-node Core-Periphery twin + DebtRank & betweenness centrality
 │   ├── contagion_engine.py    # Multi-round loop: Rates/Crashes -> Deposit Runs -> Fire-Sales -> Eisenberg-Noe -> DebtRank
@@ -37,6 +172,7 @@ contagionx/
         ├── api.ts             # Typed REST client
         ├── types.ts           # TypeScript schema mirror
         └── components/
+            ├── LogoMark.tsx          # Minimalist geometric ContagionX SVG mark
             ├── NetworkCanvas.tsx     # Concentric Cytoscape.js digital twin + Cascade Timeline Scrubber
             ├── ShockStudio.tsx       # Scenario query, macro sliders, and direct node shock rail
             ├── MetricsDeck.tsx       # KPI strip, 1st/2nd/3rd-order attribution, asset prices, Monte Carlo VaR/CVaR
@@ -60,7 +196,7 @@ python -m venv .venv
 
 pip install -r requirements.txt
 
-# Optional: configure backend/.env from the template (never commit backend/.env)
+# Configure backend/.env from the template (never commit backend/.env)
 cp .env.example .env
 
 uvicorn main:app --reload --host 127.0.0.1 --port 8000
@@ -107,7 +243,7 @@ gcloud config set project YOUR_GCP_PROJECT_ID
 # 2. One-command build & deploy to Cloud Run (pass GEMINI_API_KEY at runtime only)
 gcloud run deploy contagionx \
   --source . \
-  --region us-central1 \
+  --region asia-south1 \
   --allow-unauthenticated \
   --port 8080 \
   --memory 1Gi \
