@@ -1,6 +1,7 @@
 import type {
   AgentAnalysisResponse,
   CompareResponse,
+  HealthResponse,
   InterventionSpec,
   MonteCarloResponse,
   NetworkPayload,
@@ -9,9 +10,9 @@ import type {
   ShockSpec,
 } from "./types";
 
+// Relative /api base URL by default (Vite dev proxy forwards /api -> :8000; Cloud Run serves same-origin)
 const API_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ||
-  "http://127.0.0.1:8000";
+  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || "";
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -22,13 +23,22 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`API ${path} (${res.status}): ${txt}`);
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body?.detail) detail = body.detail;
+    } catch {
+      const txt = await res.text();
+      if (txt) detail = txt;
+    }
+    throw new Error(detail);
   }
   return res.json() as Promise<T>;
 }
 
 export const api = {
+  health: () => req<HealthResponse>("/api/health"),
+
   getNetwork: () => req<NetworkPayload>("/api/network"),
 
   getPresets: () => req<Record<string, PresetEntry>>("/api/presets"),
@@ -57,7 +67,12 @@ export const api = {
       body: JSON.stringify({ shock_spec: shock_spec ?? null, n_runs, seed }),
     }),
 
-  analyzeAgents: (params: { prompt?: string; run_id?: string; budget?: number }) =>
+  analyzeAgents: (params: {
+    prompt?: string;
+    run_id?: string;
+    previous_interaction_id?: string;
+    budget?: number;
+  }) =>
     req<AgentAnalysisResponse>("/api/agents/analyze", {
       method: "POST",
       body: JSON.stringify(params),

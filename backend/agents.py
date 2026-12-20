@@ -1,31 +1,58 @@
-"""4-Agent Explainable Multi-Agent Pipeline for ContagionX.
+"""Real Google Gemini Interactions API Agent with Live Function Calling.
 
-Stages (Zero Freehand Math — every figure read directly from simulation telemetry):
-1. Scenario Translator Agent -> NL query to validated ShockSpec (Gemini API + deterministic fallback)
-2. Contagion Analyst Agent   -> Exact round/node/channel causal narrative + clickable UI citations
-3. Crisis Strategist Agent   -> Invokes optimize_intervention & compare_interventions to rank policies by ROI
-4. Risk Auditor Agent        -> Runs 1.5x fire-sale elasticity sensitivity test & flags fragility/moral hazard
+Zero mockups, zero canned responses, zero silent fake-AI fallbacks.
+Every quantitative claim is computed by Gemini invoking the real Python contagion,
+intervention-optimization, and Monte Carlo engines via Interactions API tool calls.
 """
 
 from __future__ import annotations
 
+import json
 import os
-import re
-from typing import Any
+import time
+from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 
 from contagion_engine import run_simulation
-from interventions import CompareResponse, optimize_intervention
+from interventions import (
+    CompareResponse,
+    compare_interventions,
+    optimize_intervention,
+    run_monte_carlo,
+)
 from schemas import (
+    EdgeLayer,
     FinancialNetwork,
-    InstitutionTier,
+    InterventionItem,
+    InterventionSpec,
+    InterventionType,
     RunResult,
     ShockItem,
     ShockSpec,
     ShockType,
-    SimulationConfig,
 )
+
+DEFAULT_GEMINI_MODEL = "gemini-helium"
+
+
+class GeminiNotConfiguredError(RuntimeError):
+    """Raised when GEMINI_API_KEY is missing or unset."""
+
+
+class ToolCallRecord(BaseModel):
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    summary: str
+    duration_ms: float
+
+
+class GeminiTelemetry(BaseModel):
+    model: str
+    interaction_id: str
+    tools_called: list[ToolCallRecord] = Field(default_factory=list)
+    latency_ms: float
+    total_tokens: int
 
 
 class NodeCitation(BaseModel):
@@ -39,253 +66,210 @@ class NodeCitation(BaseModel):
     note: str
 
 
-class AgentStageOutput(BaseModel):
-    agent: str
-    tool_used: str
-    summary: str
-    bullets: list[str] = Field(default_factory=list)
-    metrics: dict[str, Any] = Field(default_factory=dict)
-
-
 class AgentAnalysisResponse(BaseModel):
-    llm_mode: str  # "gemini" | "grounded_deterministic"
     prompt: str
-    shock_spec: ShockSpec
-    baseline_run: RunResult
-    optimization: CompareResponse
-    sensitivity_audit: dict[str, Any]
-    citations: list[NodeCitation] = Field(default_factory=list)
-    stages: list[AgentStageOutput] = Field(default_factory=list)
+    interaction_id: str
+    narrative_markdown: str
     briefing_markdown: str
+    telemetry: GeminiTelemetry
+    citations: list[NodeCitation] = Field(default_factory=list)
+    baseline_run: Optional[RunResult] = None
+    optimization: Optional[CompareResponse] = None
 
 
-def _fallback_translate(prompt: str, network: FinancialNetwork) -> ShockSpec:
-    """Deterministic NLP fallback turning natural-language stress queries into typed ShockSpec."""
-    text = prompt.lower()
-    shocks: list[ShockItem] = []
-
-    # 1. Interest-rate hike (bps or %)
-    bps_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:bps|bp|basis\s*points?)", text)
-    pct_m = re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:rate|interest|yield|hike)", text)
-    if bps_m:
-        bps = float(bps_m.group(1))
-        shocks.append(
-            ShockItem(
-                shock_type=ShockType.INTEREST_RATE_HIKE,
-                magnitude=round(min(0.06, max(0.0025, bps / 10000.0)), 4),
-                trigger_round=0,
-                description=f"+{int(round(bps))} bps interest rate shock",
-            )
-        )
-    elif pct_m or "rate hike" in text or "yield spike" in text:
-        val = float(pct_m.group(1)) / 100.0 if pct_m else 0.025
-        shocks.append(
-            ShockItem(
-                shock_type=ShockType.INTEREST_RATE_HIKE,
-                magnitude=round(min(0.06, max(0.005, val)), 4),
-                trigger_round=0,
-                description=f"+{int(round(val * 10000))} bps interest rate shock",
-            )
-        )
-
-    # Match explicit institution IDs or distinctive first words
-    matched_ids: list[str] = []
-    for nd in network.nodes:
-        first_word = nd.name.split()[0].lower()
-        if nd.id.lower() in text or nd.name.lower() in text or (len(first_word) >= 5 and first_word in text):
-            matched_ids.append(nd.id)
-
-    matched_tiers: list[InstitutionTier] = []
-    if "regional" in text:
-        matched_tiers.append(InstitutionTier.REGIONAL)
-    if "gsib" in text or "core bank" in text or "tier-1" in text:
-        matched_tiers.append(InstitutionTier.GSIB)
-    if "nbfi" in text or "shadow" in text or "hedge" in text or "investment" in text:
-        matched_tiers.append(InstitutionTier.NBFI)
-    if "ccp" in text or "clearing" in text or "payment hub" in text:
-        matched_tiers.append(InstitutionTier.CCP_HUB)
-
-    # 2. Deposit run
-    if "run" in text or "withdrawal" in text or "deposit" in text:
-        rm = re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:uninsured\s*)?(?:deposit\s*)?(?:run|withdrawal)", text)
-        mag = float(rm.group(1)) / 100.0 if rm else 0.40
-        t_ids = matched_ids if matched_ids else (["REG_1", "REG_2"] if not matched_tiers else [])
-        shocks.append(
-            ShockItem(
-                shock_type=ShockType.DEPOSIT_RUN,
-                target_ids=t_ids,
-                target_tiers=[] if t_ids else matched_tiers,
-                magnitude=round(min(0.80, max(0.10, mag)), 3),
-                trigger_round=0,
-                description=f"{int(round(mag * 100))}% uninsured deposit run",
-            )
-        )
-
-    # 3. Asset price crash
-    asset_kw = {
-        "treasur": "US_TREASURY_LONG",
-        "mbs": "AGENCY_MBS",
-        "mortgage": "AGENCY_MBS",
-        "cre": "COMMERCIAL_REAL_ESTATE",
-        "real estate": "COMMERCIAL_REAL_ESTATE",
-        "tech": "TECH_CORP_CREDIT",
-        "corp": "TECH_CORP_CREDIT",
-        "credit": "TECH_CORP_CREDIT",
-    }
-    matched_assets = list({aid for kw, aid in asset_kw.items() if kw in text})
-    if matched_assets or "crash" in text or "selloff" in text:
-        cm = re.search(r"(\d+(?:\.\d+)?)\s*%\s*(?:crash|drop|fall|decline)", text)
-        mag = float(cm.group(1)) / 100.0 if cm else 0.15
-        shocks.append(
-            ShockItem(
-                shock_type=ShockType.ASSET_PRICE_CRASH,
-                target_assets=matched_assets or ["AGENCY_MBS", "COMMERCIAL_REAL_ESTATE"],
-                magnitude=round(min(0.50, max(0.05, mag)), 3),
-                trigger_round=0,
-                description=f"{int(round(mag * 100))}% asset crash",
-            )
-        )
-
-    # 4. Node default or borrower default
-    if "default" in text or "collapse" in text or "fail" in text or "insolven" in text:
-        if "borrower" in text or "retail" in text or "loan" in text:
-            shocks.append(
-                ShockItem(
-                    shock_type=ShockType.BORROWER_DEFAULT_SPIKE,
-                    magnitude=0.12,
-                    trigger_round=0,
-                    description="12% borrower credit default spike",
-                )
-            )
-        else:
-            shocks.append(
-                ShockItem(
-                    shock_type=ShockType.NODE_DEFAULT,
-                    target_ids=matched_ids or ["NBFI_1"],
-                    magnitude=1.0,
-                    trigger_round=0,
-                    description=f"Exogenous default of {', '.join(matched_ids or ['NBFI_1'])}",
-                )
-            )
-
-    # 5. Wholesale funding / repo freeze
-    if "freeze" in text or "repo" in text or "funding" in text or "gridlock" in text:
-        shocks.append(
-            ShockItem(
-                shock_type=ShockType.FUNDING_FREEZE,
-                target_ids=matched_ids,
-                target_tiers=matched_tiers or ([InstitutionTier.NBFI] if not matched_ids else []),
-                magnitude=0.45,
-                trigger_round=0,
-                description="45% wholesale funding freeze",
-            )
-        )
-
-    if not shocks:
-        shocks = [
-            ShockItem(shock_type=ShockType.INTEREST_RATE_HIKE, magnitude=0.025, trigger_round=0),
-            ShockItem(
-                shock_type=ShockType.DEPOSIT_RUN,
-                target_ids=["REG_1", "REG_2"],
-                magnitude=0.40,
-                trigger_round=0,
-            ),
-        ]
-
-    return ShockSpec(name=f"AI Scenario: {prompt[:46].strip()}", description=prompt, shocks=shocks, seed=42)
+def get_configured_model() -> str:
+    return os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
 
 
-def translate_prompt(prompt: str, network: FinancialNetwork) -> tuple[ShockSpec, str]:
-    """Stage 1 Agent: Scenario Translator (Gemini API when GEMINI_API_KEY is set, else deterministic)."""
-    api_key = os.getenv("GEMINI_API_KEY")
-    if api_key:
-        try:
-            from google import genai
-            from google.genai import types
-
-            client = genai.Client(api_key=api_key)
-            node_list = ", ".join(f"{n.id} ({n.name}, {n.tier.value})" for n in network.nodes)
-            asset_list = ", ".join(network.assets.keys())
-            sys_inst = (
-                "You are the Scenario Translator Agent for ContagionX. Convert the user's financial crisis "
-                "query into a valid JSON ShockSpec. "
-                f"Institutions: {node_list}. Assets: {asset_list}. "
-                "INTEREST_RATE_HIKE magnitude is decimal (300 bps = 0.03). "
-                "DEPOSIT_RUN / ASSET_PRICE_CRASH / FUNDING_FREEZE / BORROWER_DEFAULT_SPIKE magnitude is in (0, 1]. "
-                "NODE_DEFAULT magnitude is 1.0."
-            )
-            resp = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=sys_inst,
-                    response_mime_type="application/json",
-                    response_schema=ShockSpec,
-                    temperature=0.1,
-                ),
-            )
-            if resp.text:
-                parsed = ShockSpec.model_validate_json(resp.text)
-                if parsed.shocks:
-                    return parsed, "gemini"
-        except Exception:
-            pass
-
-    return _fallback_translate(prompt, network), "grounded_deterministic"
+def is_gemini_configured() -> bool:
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    return bool(key) and key != "your_key_here"
 
 
-def run_agent_pipeline(
-    network: FinancialNetwork,
-    prompt: str | None = None,
-    existing_run: RunResult | None = None,
-    budget: float = 50.0,
-) -> AgentAnalysisResponse:
-    """Execute the 4-Agent Explainable AI pipeline grounded strictly in simulation telemetry."""
-    stages: list[AgentStageOutput] = []
+def _build_system_instruction(network: FinancialNetwork) -> str:
+    inst_lines = ", ".join(
+        f"{n.id} ({n.name}, {n.tier.value}, Assets ${n.total_assets:.0f}B, Eq ${n.equity:.1f}B, DR {n.debtrank_score:.2f})"
+        for n in network.nodes
+    )
+    asset_lines = ", ".join(
+        f"{a.id} (dur={a.duration}y, gamma={a.gamma})" for a in network.assets.values()
+    )
+    return (
+        "You are ContagionX's Senior Systemic Financial Risk Analyst & Crisis Strategist. "
+        "You have direct access to live quantitative simulation tools over a 28-node Core-Periphery "
+        "financial network digital twin.\n\n"
+        f"INSTITUTIONS (24): {inst_lines}\n"
+        f"SHARED ASSET POOLS (4): {asset_lines}\n\n"
+        "STRICT RULES:\n"
+        "1. NEVER invent, estimate, or calculate balance-sheet losses, defaults, VaR, or ROI in prose. "
+        "ALWAYS call the provided simulation tools to compute exact numbers.\n"
+        "2. For any stress scenario request, call `run_stress_simulation` and `optimize_containment_budget` "
+        "(or `compare_policy_interventions` for specific policy counterfactuals).\n"
+        "3. Cite exact institution IDs (e.g. `REG_1`, `CCP_1`, `GSIB_1`), round numbers (`t=1`, `t=2`), "
+        "channels (`FIRE_SALE`, `INTERBANK_CREDIT`, `LIQUIDITY_RUN`, `FUNDING_FREEZE`, `DEBTRANK`), "
+        "and exact dollar/percentage figures returned by the tools.\n"
+        "4. Present your final brief in crisp institutional Markdown with sections: "
+        "Executive Summary, Multi-Order Contagion Pathways, Policy Containment & ROI Comparison, "
+        "and Risk Audit & Caveats."
+    )
 
-    # 1. Scenario Translator Agent
-    if existing_run is not None:
-        shock_spec = existing_run.shock_spec
-        baseline = existing_run
-        llm_mode = "gemini" if os.getenv("GEMINI_API_KEY") else "grounded_deterministic"
-        query_label = prompt or shock_spec.name
-        stages.append(
-            AgentStageOutput(
-                agent="Scenario Translator",
-                tool_used="load_simulation_run",
-                summary=f"Loaded completed simulation `{baseline.run_id}` ({shock_spec.name}) with {len(shock_spec.shocks)} shock(s).",
-                bullets=[f"{s.shock_type.value}: magnitude={s.magnitude}, round={s.trigger_round}" for s in shock_spec.shocks],
-                metrics={"run_id": baseline.run_id, "shock_count": len(shock_spec.shocks)},
-            )
-        )
-    else:
-        query_label = prompt or "Simulate a 300 bps rate hike and 40% run on regional banks"
-        shock_spec, llm_mode = translate_prompt(query_label, network)
-        baseline = run_simulation(network, shock_spec)
-        stages.append(
-            AgentStageOutput(
-                agent="Scenario Translator",
-                tool_used="translate_prompt -> run_simulation",
-                summary=f"Translated natural-language query into {len(shock_spec.shocks)} typed shock(s) ({llm_mode}).",
-                bullets=[
-                    f"{s.shock_type.value} (mag={s.magnitude}, targets={s.target_ids or [t.value for t in s.target_tiers] or s.target_assets or ['ALL']})"
-                    for s in shock_spec.shocks
-                ],
-                metrics={"mode": llm_mode, "run_id": baseline.run_id},
-            )
-        )
 
-    # 2. Contagion Analyst Agent (exact telemetry, zero freehand math)
-    m = baseline.metrics
+TOOLS_SCHEMA: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": "run_stress_simulation",
+        "description": (
+            "Run the exact multi-round financial contagion engine (rates/crashes -> deposit runs -> "
+            "fire-sales -> Eisenberg-Noe clearing -> DebtRank) for a list of exogenous shocks."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Short descriptive scenario name"},
+                "shocks": {
+                    "type": "array",
+                    "description": "List of exogenous shocks to apply",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "shock_type": {
+                                "type": "string",
+                                "enum": [t.value for t in ShockType],
+                            },
+                            "target_ids": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Optional institution IDs (e.g. ['REG_1', 'REG_2'])",
+                            },
+                            "target_tiers": {
+                                "type": "array",
+                                "items": {"type": "string", "enum": ["GSIB", "REGIONAL", "NBFI", "CCP_HUB"]},
+                            },
+                            "target_assets": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "enum": [
+                                        "US_TREASURY_LONG",
+                                        "AGENCY_MBS",
+                                        "COMMERCIAL_REAL_ESTATE",
+                                        "TECH_CORP_CREDIT",
+                                    ],
+                                },
+                            },
+                            "magnitude": {
+                                "type": "number",
+                                "description": "Decimal rate hike (0.03 = +300 bps) or fraction in (0, 1]; 1.0 for NODE_DEFAULT",
+                            },
+                            "trigger_round": {"type": "integer", "description": "Round to trigger shock (default 0)"},
+                        },
+                        "required": ["shock_type", "magnitude"],
+                    },
+                },
+            },
+            "required": ["name", "shocks"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "optimize_containment_budget",
+        "description": (
+            "Run the budget-constrained policy optimizer comparing ELA, Equity Recapitalization, "
+            "Deposit Backstop, Asset Purchase QE, and Surgical Rescue under a capital budget ($B)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "shock_name": {"type": "string"},
+                "shocks": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Same shocks array used in run_stress_simulation",
+                },
+                "budget": {"type": "number", "description": "Public capital budget cap in $B (e.g. 50.0)"},
+            },
+            "required": ["shock_name", "shocks", "budget"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "compare_policy_interventions",
+        "description": (
+            "Run an exact counterfactual A/B comparison for a specific custom crisis-containment "
+            "policy (with custom activation_round, targets, and budget) against unmitigated baseline."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "shock_name": {"type": "string"},
+                "shocks": {"type": "array", "items": {"type": "object"}},
+                "policy_name": {"type": "string"},
+                "interventions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "intervention_type": {
+                                "type": "string",
+                                "enum": [t.value for t in InterventionType],
+                            },
+                            "target_ids": {"type": "array", "items": {"type": "string"}},
+                            "target_tiers": {"type": "array", "items": {"type": "string"}},
+                            "target_assets": {"type": "array", "items": {"type": "string"}},
+                            "budget": {"type": "number"},
+                            "activation_round": {"type": "integer"},
+                        },
+                        "required": ["intervention_type", "budget"],
+                    },
+                },
+            },
+            "required": ["shock_name", "shocks", "policy_name", "interventions"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "run_monte_carlo_var",
+        "description": (
+            "Run perturbed Monte Carlo stress simulations around a shock scenario to compute "
+            "mean loss, 95% Systemic VaR, 99% CVaR, and per-node default probabilities."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "shocks": {"type": "array", "items": {"type": "object"}},
+                "n_runs": {"type": "integer", "description": "Number of Monte Carlo rollouts (20-200)"},
+            },
+            "required": ["shocks"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "inspect_institution_balance_sheet",
+        "description": (
+            "Inspect the exact balance sheet, liquidity ratios, DebtRank, centrality, and top "
+            "bilateral credit/funding counterparties for a specific institution ID."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "institution_id": {"type": "string", "description": "Institution ID, e.g. 'CCP_1' or 'REG_1'"},
+            },
+            "required": ["institution_id"],
+        },
+    },
+]
+
+
+def _extract_citations(run: RunResult, network: FinancialNetwork) -> list[NodeCitation]:
     node_names = {n.id: n.name for n in network.nodes}
-    top_events = sorted(
-        [e for e in baseline.edge_losses if e.channel != "INTERVENTION" and e.target in node_names],
+    events = sorted(
+        [e for e in run.edge_losses if e.channel != "INTERVENTION" and e.target in node_names],
         key=lambda e: e.amount,
         reverse=True,
     )[:8]
-    citations = [
+    return [
         NodeCitation(
-            run_id=baseline.run_id,
+            run_id=run.run_id,
             round=ev.round,
             node_id=ev.target,
             node_name=node_names[ev.target],
@@ -294,144 +278,296 @@ def run_agent_pipeline(
             amount=round(ev.amount, 2),
             note=ev.note,
         )
-        for ev in top_events
+        for ev in events
     ]
-    top_channels = sorted(m.loss_by_channel.items(), key=lambda x: x[1], reverse=True)[:3]
-    top_nodes = m.node_rankings[:4]
-    stages.append(
-        AgentStageOutput(
-            agent="Contagion Analyst",
-            tool_used="inspect_cascade_telemetry",
-            summary=(
-                f"Run `{baseline.run_id}` destroyed ${m.total_equity_destroyed:.1f}B ({m.equity_loss_pct:.1f}%) "
-                f"of system equity across {m.cascade_depth} rounds with {m.default_count} defaults "
-                f"(CAF = {m.contagion_amplification_factor:.2f}x)."
-            ),
-            bullets=[
-                f"Order split: 1st-Order ${m.loss_by_order.get('1st_order', 0):.1f}B -> 2nd-Order ${m.loss_by_order.get('2nd_order', 0):.1f}B -> 3rd+-Order ${m.loss_by_order.get('3rd_plus_order', 0):.1f}B",
-                "Dominant channels: " + ", ".join(f"{ch} (${amt:.1f}B)" for ch, amt in top_channels),
-                "Hardest-hit nodes: " + ", ".join(f"{r.name} [{r.id}] (-{r.equity_loss_pct:.1f}%, {r.status.value})" for r in top_nodes),
-            ],
-            metrics={
-                "equity_destroyed_B": m.total_equity_destroyed,
-                "equity_loss_pct": m.equity_loss_pct,
-                "defaults": m.default_count,
-                "caf": m.contagion_amplification_factor,
-            },
+
+
+def _parse_shocks(raw_shocks: list[dict[str, Any]]) -> list[ShockItem]:
+    items: list[ShockItem] = []
+    for s in raw_shocks:
+        items.append(
+            ShockItem(
+                shock_type=ShockType(s["shock_type"]),
+                target_ids=s.get("target_ids") or [],
+                target_tiers=s.get("target_tiers") or [],
+                target_assets=s.get("target_assets") or [],
+                magnitude=float(s["magnitude"]),
+                trigger_round=int(s.get("trigger_round", 0)),
+                description=str(s.get("description", "")),
+            )
         )
-    )
+    return items
 
-    # 3. Crisis Strategist Agent (invokes optimize_intervention tool)
-    opt = optimize_intervention(network, shock_spec, budget=budget)
-    ranked_deltas = sorted(opt.deltas, key=lambda d: (d.containment_roi, d.losses_prevented), reverse=True)
-    best_delta = ranked_deltas[0]
-    best_candidate = next(c for c in opt.candidates if c.run_id == best_delta.policy_run_id)
 
-    stages.append(
-        AgentStageOutput(
-            agent="Crisis Strategist",
-            tool_used="optimize_intervention + compare_interventions",
-            summary=(
-                f"Evaluated {len(opt.deltas)} containment strategies under ${budget:.0f}B budget. "
-                f"Top policy '{best_delta.policy_name}' prevents ${best_delta.losses_prevented:.1f}B "
-                f"({best_delta.defaults_prevented} defaults averted) at {best_delta.containment_roi:.2f}x Containment ROI."
-            ),
-            bullets=[
-                f"#{i + 1} {d.policy_name}: Saved ${d.losses_prevented:.1f}B | Capital ${d.public_capital_deployed:.1f}B | ROI {d.containment_roi:.2f}x | Defaults -{d.defaults_prevented}"
-                for i, d in enumerate(ranked_deltas[:4])
-            ],
-            metrics={
-                "best_policy": best_delta.policy_name,
-                "losses_prevented_B": best_delta.losses_prevented,
-                "containment_roi": best_delta.containment_roi,
-                "defaults_prevented": best_delta.defaults_prevented,
-            },
-        )
-    )
-
-    # 4. Risk Auditor Agent (1.5x fire-sale elasticity sensitivity stress check)
-    stress_cfg = SimulationConfig(fire_sale_multiplier=1.5)
-    audit_base = run_simulation(network, shock_spec, config=stress_cfg)
-    audit_pol = run_simulation(
-        network,
-        shock_spec,
-        intervention_spec=best_candidate.intervention_spec,
-        config=stress_cfg,
-    )
-    audit_saved = max(
-        0.0, audit_base.metrics.total_equity_destroyed - audit_pol.metrics.total_equity_destroyed
-    )
-    audit_roi = (
-        audit_saved / audit_pol.metrics.public_capital_deployed
-        if audit_pol.metrics.public_capital_deployed > 1e-6
-        else 0.0
-    )
-    fragility_flag = audit_base.metrics.total_equity_destroyed > m.total_equity_destroyed * 1.15
-    moral_hazard_note = (
-        "Deposit backstops & equity recaps carry moral-hazard risk; pair with post-crisis capital surcharges and concentration caps."
-    )
-    sensitivity_audit = {
-        "elasticity_multiplier": 1.5,
-        "stressed_baseline_loss_B": round(audit_base.metrics.total_equity_destroyed, 2),
-        "stressed_policy_loss_B": round(audit_pol.metrics.total_equity_destroyed, 2),
-        "stressed_losses_prevented_B": round(audit_saved, 2),
-        "stressed_defaults_prevented": audit_base.metrics.default_count - audit_pol.metrics.default_count,
-        "stressed_roi": round(audit_roi, 2),
-        "high_fire_sale_fragility": fragility_flag,
-        "moral_hazard_caveat": moral_hazard_note,
+def _summarize_run(run: RunResult) -> dict[str, Any]:
+    m = run.metrics
+    return {
+        "run_id": run.run_id,
+        "scenario": run.shock_spec.name,
+        "initial_system_equity_B": m.initial_system_equity,
+        "total_equity_destroyed_B": m.total_equity_destroyed,
+        "equity_loss_pct": m.equity_loss_pct,
+        "contagion_amplification_factor": m.contagion_amplification_factor,
+        "default_count": m.default_count,
+        "distressed_count": m.distressed_count,
+        "undercapitalized_count": m.undercapitalized_count,
+        "cascade_depth_rounds": m.cascade_depth,
+        "total_fire_sale_volume_B": m.total_fire_sale_volume,
+        "loss_by_order_B": m.loss_by_order,
+        "loss_by_channel_B": m.loss_by_channel,
+        "final_asset_prices": {aid: hist[-1] for aid, hist in run.asset_price_history.items()},
+        "top_impacted_nodes": [
+            {
+                "id": r.id,
+                "name": r.name,
+                "tier": r.tier.value,
+                "equity_loss_B": r.equity_loss,
+                "equity_loss_pct": r.equity_loss_pct,
+                "status": r.status.value,
+                "loss_transmitted_B": r.loss_transmitted,
+            }
+            for r in m.node_rankings[:6]
+        ],
     }
 
-    stages.append(
-        AgentStageOutput(
-            agent="Risk Auditor",
-            tool_used="sensitivity_sweep (1.5x fire-sale elasticity)",
-            summary=(
-                f"Under 1.5x fire-sale elasticity, baseline loss shifts to ${audit_base.metrics.total_equity_destroyed:.1f}B; "
-                f"top strategy still saves ${audit_saved:.1f}B (ROI {audit_roi:.2f}x)."
-            ),
-            bullets=[
-                f"Fire-sale fragility: {'HIGH (non-linear tipping point detected)' if fragility_flag else 'MODERATE (contained elasticity)'}",
-                f"Stressed defaults prevented: {sensitivity_audit['stressed_defaults_prevented']}",
-                f"Governance caveat: {moral_hazard_note}",
-            ],
-            metrics=sensitivity_audit,
+
+def run_gemini_agent(
+    network: FinancialNetwork,
+    prompt: str,
+    save_run_fn: Callable[[RunResult], None],
+    existing_run: Optional[RunResult] = None,
+    previous_interaction_id: Optional[str] = None,
+    budget: float = 50.0,
+) -> AgentAnalysisResponse:
+    """Execute a live Google Gemini Interactions API session with real Python tool calls."""
+    if not is_gemini_configured():
+        raise GeminiNotConfiguredError("GEMINI_API_KEY is not configured on the server.")
+
+    from google import genai
+
+    t_start = time.perf_counter()
+    model = get_configured_model()
+    client = genai.Client()
+    sys_instruction = _build_system_instruction(network)
+
+    latest_baseline: Optional[RunResult] = existing_run
+    latest_optimization: Optional[CompareResponse] = None
+    citations: list[NodeCitation] = (
+        _extract_citations(existing_run, network) if existing_run is not None else []
+    )
+    tools_called: list[ToolCallRecord] = []
+    total_tokens = 0
+
+    def _execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        nonlocal latest_baseline, latest_optimization, citations
+        t0 = time.perf_counter()
+
+        if name == "run_stress_simulation":
+            shocks = _parse_shocks(args.get("shocks", []))
+            spec = ShockSpec(name=args.get("name", "Gemini Stress Scenario"), shocks=shocks)
+            res = run_simulation(network, spec)
+            save_run_fn(res)
+            latest_baseline = res
+            citations = _extract_citations(res, network)
+            out = _summarize_run(res)
+            summary = f"Loss ${res.metrics.total_equity_destroyed:.1f}B ({res.metrics.default_count} defaults, CAF {res.metrics.contagion_amplification_factor:.2f}x)"
+
+        elif name == "optimize_containment_budget":
+            shocks = _parse_shocks(args.get("shocks", []))
+            spec = ShockSpec(name=args.get("shock_name", "Scenario"), shocks=shocks)
+            b = float(args.get("budget", budget))
+            opt = optimize_intervention(network, spec, budget=b)
+            save_run_fn(opt.baseline)
+            for c in opt.candidates:
+                save_run_fn(c)
+            if latest_baseline is None:
+                latest_baseline = opt.baseline
+                citations = _extract_citations(opt.baseline, network)
+            latest_optimization = opt
+            out = {
+                "best_policy_name": opt.best_policy_name,
+                "best_roi": opt.best_roi,
+                "baseline_loss_B": opt.baseline.metrics.total_equity_destroyed,
+                "baseline_defaults": opt.baseline.metrics.default_count,
+                "strategies": [d.model_dump() for d in opt.deltas],
+            }
+            summary = f"Best '{opt.best_policy_name}' (ROI {opt.best_roi:.2f}x under ${b:.0f}B)"
+
+        elif name == "compare_policy_interventions":
+            shocks = _parse_shocks(args.get("shocks", []))
+            spec = ShockSpec(name=args.get("shock_name", "Scenario"), shocks=shocks)
+            pol_items = [
+                InterventionItem(
+                    intervention_type=InterventionType(it["intervention_type"]),
+                    target_ids=it.get("target_ids") or [],
+                    target_tiers=it.get("target_tiers") or [],
+                    target_assets=it.get("target_assets") or [],
+                    budget=float(it.get("budget", budget)),
+                    activation_round=int(it.get("activation_round", 0)),
+                )
+                for it in args.get("interventions", [])
+            ]
+            pol = InterventionSpec(name=args.get("policy_name", "Custom Policy"), interventions=pol_items)
+            cmp_res = compare_interventions(network, spec, [pol])
+            save_run_fn(cmp_res.baseline)
+            for c in cmp_res.candidates:
+                save_run_fn(c)
+            latest_optimization = cmp_res
+            if latest_baseline is None:
+                latest_baseline = cmp_res.baseline
+                citations = _extract_citations(cmp_res.baseline, network)
+            d = cmp_res.deltas[0]
+            out = d.model_dump()
+            summary = f"Saved ${d.losses_prevented:.1f}B ({d.defaults_prevented} defaults, ROI {d.containment_roi:.2f}x)"
+
+        elif name == "run_monte_carlo_var":
+            shocks = _parse_shocks(args.get("shocks", []))
+            spec = ShockSpec(name="MC Probe", shocks=shocks)
+            n_runs = max(20, min(200, int(args.get("n_runs", 100))))
+            mc = run_monte_carlo(network, spec, n_runs=n_runs, seed=42)
+            out = {
+                "n_runs": mc.n_runs,
+                "mean_loss_B": mc.mean_loss,
+                "var_95_B": mc.var_95,
+                "cvar_99_B": mc.cvar_99,
+                "mean_defaults": mc.mean_defaults,
+                "top_default_prob_nodes": [p.model_dump() for p in mc.node_default_probs[:5]],
+            }
+            summary = f"{mc.n_runs} runs: 95% VaR ${mc.var_95:.1f}B, 99% CVaR ${mc.cvar_99:.1f}B"
+
+        elif name == "inspect_institution_balance_sheet":
+            iid = str(args.get("institution_id", ""))
+            node = next((n for n in network.nodes if n.id == iid), None)
+            if node is None:
+                out = {"error": f"Institution '{iid}' not found."}
+                summary = f"Not found: {iid}"
+            else:
+                credit_out = [
+                    {"to": e.target, "amount_B": e.weight}
+                    for e in network.edges
+                    if e.source == iid and e.layer == EdgeLayer.INTERBANK_CREDIT
+                ]
+                credit_in = [
+                    {"from": e.source, "amount_B": e.weight}
+                    for e in network.edges
+                    if e.target == iid and e.layer == EdgeLayer.INTERBANK_CREDIT
+                ]
+                out = {
+                    "id": node.id,
+                    "name": node.name,
+                    "tier": node.tier.value,
+                    "total_assets_B": round(node.total_assets, 2),
+                    "equity_B": round(node.equity, 2),
+                    "leverage_ratio": round(node.leverage_ratio, 4),
+                    "lcr": round(node.lcr, 3),
+                    "uninsured_deposits_B": round(node.uninsured_deposits, 2),
+                    "wholesale_funding_B": round(node.wholesale_funding, 2),
+                    "securities_B": node.securities,
+                    "debtrank_score": node.debtrank_score,
+                    "betweenness_centrality": node.betweenness_centrality,
+                    "top_credit_exposures_out": sorted(credit_out, key=lambda x: x["amount_B"], reverse=True)[:5],
+                    "top_credit_exposures_in": sorted(credit_in, key=lambda x: x["amount_B"], reverse=True)[:5],
+                }
+                summary = f"{node.id}: Assets ${node.total_assets:.0f}B, Eq ${node.equity:.1f}B, DR {node.debtrank_score:.2f}"
+        else:
+            out = {"error": f"Unknown tool: {name}"}
+            summary = f"Unknown tool: {name}"
+
+        tools_called.append(
+            ToolCallRecord(
+                name=name,
+                arguments=args,
+                summary=summary,
+                duration_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+            )
         )
+        return out
+
+    # Build initial input (anchoring to existing_run telemetry when analyzing a completed run)
+    if existing_run is not None and previous_interaction_id is None:
+        initial_input = (
+            f"Analyze the completed stress simulation `{existing_run.run_id}` ({existing_run.shock_spec.name}). "
+            f"Baseline telemetry: {json.dumps(_summarize_run(existing_run))}. "
+            f"Shocks used: {json.dumps([s.model_dump() for s in existing_run.shock_spec.shocks])}. "
+            f"Call `optimize_containment_budget` with budget=${budget:.1f}B to find the best crisis-containment "
+            f"policy, then write a concise, grounded executive Risk Attribution & Brief. "
+            f"User focus: {prompt}"
+        )
+    else:
+        initial_input = f"{prompt}\n(Default containment budget cap if optimizing: ${budget:.1f}B.)"
+
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "system_instruction": sys_instruction,
+        "tools": TOOLS_SCHEMA,
+        "input": initial_input,
+    }
+    if previous_interaction_id:
+        kwargs["previous_interaction_id"] = previous_interaction_id
+
+    interaction = client.interactions.create(**kwargs)
+    if getattr(interaction, "usage", None) and getattr(interaction.usage, "total_tokens", None):
+        total_tokens += int(interaction.usage.total_tokens)
+
+    # Tool-calling execution loop (up to 8 consecutive tool turns)
+    for _ in range(8):
+        steps = getattr(interaction, "steps", None) or []
+        fn_calls = [st for st in steps if getattr(st, "type", None) == "function_call"]
+        if not fn_calls:
+            break
+
+        tool_results = []
+        for call in fn_calls:
+            call_args = getattr(call, "arguments", None) or {}
+            if isinstance(call_args, str):
+                call_args = json.loads(call_args)
+            result_obj = _execute_tool(call.name, dict(call_args))
+            tool_results.append(
+                {
+                    "type": "function_result",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "result": json.dumps(result_obj),
+                }
+            )
+
+        interaction = client.interactions.create(
+            model=model,
+            system_instruction=sys_instruction,
+            tools=TOOLS_SCHEMA,
+            previous_interaction_id=interaction.id,
+            input=tool_results,
+        )
+        if getattr(interaction, "usage", None) and getattr(interaction.usage, "total_tokens", None):
+            total_tokens += int(interaction.usage.total_tokens)
+
+    narrative = (getattr(interaction, "output_text", None) or "").strip()
+    if not narrative:
+        narrative = "Analysis completed with no text output from model."
+
+    latency_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
+    telemetry = GeminiTelemetry(
+        model=model,
+        interaction_id=str(interaction.id),
+        tools_called=tools_called,
+        latency_ms=latency_ms,
+        total_tokens=total_tokens,
     )
 
-    policy_table = "\n".join(
-        f"| {d.policy_name} | ${d.public_capital_deployed:.1f}B | ${d.losses_prevented:.1f}B | {d.defaults_prevented} | **{d.containment_roi:.2f}x** |"
-        for d in ranked_deltas
+    briefing_md = (
+        f"{narrative}\n\n---\n"
+        f"*Generated live via Google Gemini Interactions API (`{model}`) · "
+        f"Interaction `{interaction.id}` · {len(tools_called)} tool call(s) · "
+        f"{latency_ms:.0f} ms · {total_tokens} tokens*\n"
     )
-    briefing_md = f"""# ContagionX Executive Crisis Briefing
-
-**Scenario:** {shock_spec.name}  
-**Run ID:** `{baseline.run_id}` | **Rounds:** {m.cascade_depth} | **AI Mode:** `{llm_mode}`
-
-## 1. Systemic Contagion Telemetry
-- **Total Equity Destroyed:** **${m.total_equity_destroyed:.1f}B** ({m.equity_loss_pct:.1f}% of ${m.initial_system_equity:.1f}B)
-- **Contagion Amplification Factor (CAF):** **{m.contagion_amplification_factor:.2f}x**
-- **Defaults / Undercapitalized / Stressed:** **{m.default_count}** / **{m.undercapitalized_count}** / **{m.distressed_count}**
-- **Order Attribution:** 1st-Order **${m.loss_by_order.get('1st_order', 0):.1f}B** · 2nd-Order **${m.loss_by_order.get('2nd_order', 0):.1f}B** · 3rd+-Order **${m.loss_by_order.get('3rd_plus_order', 0):.1f}B**
-
-## 2. Ranked Crisis-Containment Strategies (Budget Cap: ${budget:.0f}B)
-| Policy Strategy | Capital Deployed | Losses Prevented | Defaults Prevented | Containment ROI |
-| :--- | ---: | ---: | ---: | ---: |
-{policy_table}
-
-## 3. Risk Auditor Sensitivity Check (1.5x Fire-Sale Elasticity)
-- **Stressed Baseline Loss:** ${sensitivity_audit['stressed_baseline_loss_B']:.1f}B
-- **Stressed Loss Prevented:** **${sensitivity_audit['stressed_losses_prevented_B']:.1f}B** (ROI **{sensitivity_audit['stressed_roi']:.2f}x**)
-- **Governance Caveat:** {moral_hazard_note}
-"""
 
     return AgentAnalysisResponse(
-        llm_mode=llm_mode,
-        prompt=query_label,
-        shock_spec=shock_spec,
-        baseline_run=baseline,
-        optimization=opt,
-        sensitivity_audit=sensitivity_audit,
-        citations=citations,
-        stages=stages,
+        prompt=prompt,
+        interaction_id=str(interaction.id),
+        narrative_markdown=narrative,
         briefing_markdown=briefing_md,
+        telemetry=telemetry,
+        citations=citations,
+        baseline_run=latest_baseline,
+        optimization=latest_optimization,
     )

@@ -9,6 +9,7 @@ import { AgentCopilot } from "./components/AgentCopilot";
 import type {
   AgentAnalysisResponse,
   CompareResponse,
+  HealthResponse,
   InterventionSpec,
   MonteCarloResponse,
   NetworkPayload,
@@ -26,6 +27,7 @@ const PRESET_SHORT_LABELS: Record<string, string> = {
 };
 
 export default function App() {
+  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [netPayload, setNetPayload] = useState<NetworkPayload | null>(null);
   const [presets, setPresets] = useState<Record<string, PresetEntry>>({});
   const [activePresetId, setActivePresetId] = useState<string>("regional_duration_run");
@@ -34,6 +36,7 @@ export default function App() {
   const [compareReport, setCompareReport] = useState<CompareResponse | null>(null);
   const [selectedPolicyIdx, setSelectedPolicyIdx] = useState<number>(0);
   const [agentAnalysis, setAgentAnalysis] = useState<AgentAnalysisResponse | null>(null);
+  const [briefHistory, setBriefHistory] = useState<AgentAnalysisResponse[]>([]);
 
   const [rightTab, setRightTab] = useState<RightTab>("metrics");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("CCP_1");
@@ -48,11 +51,13 @@ export default function App() {
     (async () => {
       try {
         setIsLoading(true);
-        const [netData, presetData] = await Promise.all([
+        const [healthData, netData, presetData] = await Promise.all([
+          api.health(),
           api.getNetwork(),
           api.getPresets(),
         ]);
         if (!mounted) return;
+        setHealth(healthData);
         setNetPayload(netData);
         setPresets(presetData);
         const firstPreset = presetData["regional_duration_run"];
@@ -67,7 +72,7 @@ export default function App() {
           setError(
             err instanceof Error
               ? err.message
-              : "Failed to connect to FastAPI backend (:8000)"
+              : "Failed to connect to ContagionX API"
           );
         }
       } finally {
@@ -167,31 +172,46 @@ export default function App() {
     setCurrentRound(policyRun.rounds.length - 1);
   }, []);
 
-  const handleRunPrompt = useCallback(async (prompt: string) => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      setIsPlaying(false);
-      setActivePresetId("");
-      const resp = await api.analyzeAgents({ prompt, budget: 50 });
+  const applyAgentResponse = useCallback(
+    (resp: AgentAnalysisResponse, appendHistory: boolean) => {
       setAgentAnalysis(resp);
-      setSimulation(resp.baseline_run);
-      setCompareReport(resp.optimization);
-      const bestIdx = Math.max(
-        0,
-        resp.optimization.deltas.findIndex(
-          (d) => d.policy_name === resp.optimization.best_policy_name
-        )
-      );
-      setSelectedPolicyIdx(bestIdx);
-      setCurrentRound(resp.baseline_run.rounds.length - 1);
+      setBriefHistory((prev) => (appendHistory ? [...prev, resp] : [resp]));
+      if (resp.baseline_run) {
+        setSimulation(resp.baseline_run);
+        setCurrentRound(resp.baseline_run.rounds.length - 1);
+      }
+      if (resp.optimization) {
+        setCompareReport(resp.optimization);
+        const bestIdx = Math.max(
+          0,
+          resp.optimization.deltas.findIndex(
+            (d) => d.policy_name === resp.optimization?.best_policy_name
+          )
+        );
+        setSelectedPolicyIdx(bestIdx);
+      }
       setRightTab("brief");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Attribution analysis failed");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
+
+  const handleRunPrompt = useCallback(
+    async (prompt: string) => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        setIsPlaying(false);
+        setActivePresetId("");
+        const resp = await api.analyzeAgents({ prompt, budget: 50 });
+        applyAgentResponse(resp, false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Gemini analysis failed");
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [applyAgentResponse]
+  );
 
   const handleAnalyzeCurrentRun = useCallback(async () => {
     if (!simulation) return;
@@ -199,48 +219,45 @@ export default function App() {
       setIsLoading(true);
       setError(null);
       const resp = await api.analyzeAgents({ run_id: simulation.run_id, budget: 50 });
-      setAgentAnalysis(resp);
-      setCompareReport(resp.optimization);
-      const bestIdx = Math.max(
-        0,
-        resp.optimization.deltas.findIndex(
-          (d) => d.policy_name === resp.optimization.best_policy_name
-        )
-      );
-      setSelectedPolicyIdx(bestIdx);
-      setRightTab("brief");
+      applyAgentResponse(resp, false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Attribution analysis failed");
+      setError(err instanceof Error ? err.message : "Gemini analysis failed");
     } finally {
       setIsLoading(false);
     }
-  }, [simulation]);
+  }, [simulation, applyAgentResponse]);
 
-  const handleExportBrief = useCallback(async () => {
-    let target = agentAnalysis;
-    if (!target && simulation) {
+  const handleFollowUp = useCallback(
+    async (prompt: string, previousInteractionId: string) => {
       try {
         setIsLoading(true);
-        target = await api.analyzeAgents({ run_id: simulation.run_id, budget: 50 });
-        setAgentAnalysis(target);
+        setError(null);
+        const resp = await api.analyzeAgents({
+          prompt,
+          previous_interaction_id: previousInteractionId,
+          budget: 50,
+        });
+        applyAgentResponse(resp, true);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Export failed");
-        return;
+        setError(err instanceof Error ? err.message : "Follow-up analysis failed");
       } finally {
         setIsLoading(false);
       }
-    }
-    if (!target) return;
-    const blob = new Blob([target.briefing_markdown], {
-      type: "text/markdown;charset=utf-8",
-    });
+    },
+    [applyAgentResponse]
+  );
+
+  const handleExportBrief = useCallback(() => {
+    if (!agentAnalysis) return;
+    const combined = briefHistory.map((b) => b.briefing_markdown).join("\n\n");
+    const blob = new Blob([combined], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `ContagionX_Brief_${target.baseline_run.run_id}.md`;
+    a.download = `ContagionX_Brief_${agentAnalysis.interaction_id}.md`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [agentAnalysis, simulation]);
+  }, [agentAnalysis, briefHistory]);
 
   const handleCiteNodeClick = useCallback((nodeId: string, round: number) => {
     setIsPlaying(false);
@@ -275,7 +292,6 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-[#F7F8FA] text-[#111827] overflow-hidden">
       {/* 48px Top Command Bar */}
       <header className="h-12 shrink-0 px-4 border-b border-[#E2E6EC] bg-[#FFFFFF] flex items-center justify-between gap-4">
-        {/* Left: Wordmark + Ecosystem Totals */}
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-xs bg-[#111827]" />
@@ -296,7 +312,6 @@ export default function App() {
           )}
         </div>
 
-        {/* Center: Preset Switcher */}
         <div className="flex items-center rounded-md border border-[#E2E6EC] bg-[#F7F8FA] p-0.5">
           {Object.values(presets).map((preset) => {
             const active = activePresetId === preset.id;
@@ -317,19 +332,24 @@ export default function App() {
           })}
         </div>
 
-        {/* Right: Backend Status Dot + Export */}
         <div className="flex items-center gap-3 shrink-0">
           <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#4B5563]">
             <span
               className={`w-2 h-2 rounded-full ${
-                netPayload ? "bg-[#059669]" : "bg-[#DC2626]"
+                health?.status === "ok" ? "bg-[#059669]" : "bg-[#DC2626]"
               }`}
             />
-            <span className="hidden sm:inline">{netPayload ? "Live :8000" : "Offline"}</span>
+            <span className="hidden sm:inline">
+              {health?.status === "ok"
+                ? health.gemini_configured
+                  ? `Live · ${health.model}`
+                  : "API Live"
+                : "Offline"}
+            </span>
           </div>
 
           <button
-            disabled={!simulation || isLoading}
+            disabled={!agentAnalysis || isLoading}
             onClick={handleExportBrief}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#E2E6EC] bg-[#FFFFFF] hover:bg-[#F7F8FA] disabled:opacity-40 text-[#111827] text-xs font-medium transition cursor-pointer"
           >
@@ -345,10 +365,8 @@ export default function App() {
         </div>
       )}
 
-      {/* 3-Column Workstation Workspace */}
       {netPayload ? (
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Left Rail: 300px Scenario Controls */}
           <div className="w-[300px] shrink-0 h-full overflow-hidden">
             <ShockStudio
               network={netPayload.network}
@@ -362,7 +380,6 @@ export default function App() {
             />
           </div>
 
-          {/* Center: Generous Cytoscape Canvas (60%+ width) */}
           <main className="flex-1 min-w-0 h-full overflow-hidden">
             <NetworkCanvas
               network={netPayload.network}
@@ -376,7 +393,6 @@ export default function App() {
             />
           </main>
 
-          {/* Right Inspector: Clean Tabbed Panel (Metrics | Containment | Brief) */}
           <aside className="w-[360px] xl:w-[390px] shrink-0 h-full flex flex-col border-l border-[#E2E6EC] bg-[#FFFFFF] overflow-hidden">
             <div className="grid grid-cols-3 border-b border-[#E2E6EC] bg-[#F7F8FA] shrink-0">
               {(
@@ -429,8 +445,12 @@ export default function App() {
               {rightTab === "brief" && (
                 <AgentCopilot
                   analysis={agentAnalysis}
+                  history={briefHistory}
+                  geminiConfigured={Boolean(health?.gemini_configured)}
+                  geminiModel={health?.model ?? "gemini-helium"}
                   isLoading={isLoading}
                   onAnalyzeCurrentRun={handleAnalyzeCurrentRun}
+                  onFollowUp={handleFollowUp}
                   onCiteNodeClick={handleCiteNodeClick}
                   onExportBrief={handleExportBrief}
                 />

@@ -4,6 +4,6 @@ pydantic>=2.10.0
 python-dotenv>=1.0.0
 numpy>=2.0.0
 networkx>=3.4
-google-genai>=1.0.0
+google-genai>=3.8.0
 pytest>=8.3.0
 httpx>=0.28.0

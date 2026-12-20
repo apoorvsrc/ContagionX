@@ -85,6 +85,38 @@ npm run build
 
 ---
 
+## Deploy to Google Cloud Run (Single Container)
+
+The root [Dockerfile](Dockerfile) uses a two-stage build (`node:20-slim` $\to$ `python:3.11-slim`, non-root `appuser`) to bundle the compiled Vite SPA into `/app/static` and serve both the UI and `/api/*` from the exact same Cloud Run origin (zero CORS issues, zero secrets baked into the image via `.dockerignore`).
+
+```bash
+# 1. Authenticate and select your Google Cloud project
+gcloud auth login
+gcloud config set project YOUR_GCP_PROJECT_ID
+
+# 2. One-command build & deploy to Cloud Run (pass GEMINI_API_KEY at runtime only)
+gcloud run deploy contagionx \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --port 8080 \
+  --memory 1Gi \
+  --set-env-vars "GEMINI_MODEL=gemini-helium,GEMINI_API_KEY=YOUR_REAL_GEMINI_API_KEY"
+```
+
+> **Production Secret Manager alternative:** Store `GEMINI_API_KEY` in Google Cloud Secret Manager and replace `--set-env-vars` with `--set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest" --set-env-vars "GEMINI_MODEL=gemini-helium"`.
+
+### Local Single-Container Simulation (Port 8080)
+
+```bash
+# Build frontend once, then serve both UI + API from FastAPI on :8080
+cd frontend && npm run build && cd ../backend
+uvicorn main:app --host 127.0.0.1 --port 8080
+# Open http://127.0.0.1:8080
+```
+
+---
+
 ## Security & Configuration Notes
 - **API Keys:** All secrets belong strictly in `backend/.env` (excluded via `.gitignore`). Never place API keys in `frontend/` or `VITE_*` variables.
 - **CORS:** Restricted via `ALLOWED_ORIGINS` (defaults to `http://localhost:5173,http://127.0.0.1:5173`).

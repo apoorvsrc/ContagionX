@@ -1,0 +1,32 @@
+# Never allow secrets, git history, virtualenvs, or local artifacts into container image
+.git
+.gitignore
+.env
+.env.*
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+!backend/.env.example
+
+# Node & Frontend build artifacts (rebuilt cleanly in Stage 1)
+**/node_modules
+frontend/dist
+frontend/.vite
+
+# Python caches, virtualenvs & test artifacts
+**/__pycache__
+**/.venv
+**/venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/*.pyc
+**/*.pyo
+backend/test_*.py
+
+# Logs & local DBs
+*.log
+*.db
+.DS_Store
+Thumbs.db

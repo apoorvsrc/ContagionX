@@ -10,10 +10,17 @@ from typing import Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from agents import AgentAnalysisResponse, run_agent_pipeline
+from agents import (
+    AgentAnalysisResponse,
+    GeminiNotConfiguredError,
+    get_configured_model,
+    is_gemini_configured,
+    run_gemini_agent,
+)
 from contagion_engine import run_simulation
 from interventions import (
     CompareResponse,
@@ -147,10 +154,21 @@ class MonteCarloRequest(BaseModel):
 class AgentAnalyzeRequest(BaseModel):
     prompt: Optional[str] = Field(default=None, min_length=1, max_length=1000)
     run_id: Optional[str] = Field(default=None, max_length=64)
+    previous_interaction_id: Optional[str] = Field(default=None, max_length=128)
     budget: float = Field(default=50.0, ge=0.0, le=2000.0)
 
 
-# ---------- 7 Core REST Endpoints ----------
+# ---------- Core REST Endpoints ----------
+
+
+@app.get("/api/health")
+def health() -> dict:
+    """Health & live Gemini configuration probe."""
+    return {
+        "status": "ok",
+        "gemini_configured": is_gemini_configured(),
+        "model": get_configured_model(),
+    }
 
 
 @app.get("/api/network")
@@ -261,17 +279,68 @@ def monte_carlo(req: MonteCarloRequest) -> MonteCarloResponse:
 
 @app.post("/api/agents/analyze", response_model=AgentAnalysisResponse)
 def agents_analyze(req: AgentAnalyzeRequest) -> AgentAnalysisResponse:
-    """7. Runs the 4-Agent explainable AI pipeline on a natural-language prompt or completed run_id."""
+    """Runs live Google Gemini Interactions API function-calling investigation."""
+    if not is_gemini_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="GEMINI_API_KEY is not configured on the server.",
+        )
     existing: RunResult | None = None
     if req.run_id:
         existing = STORE.runs.get(req.run_id)
         if existing is None:
             raise HTTPException(status_code=404, detail=f"Run ID '{req.run_id}' not found in memory")
-    resp = run_agent_pipeline(
-        network=STORE.network,
-        prompt=req.prompt,
-        existing_run=existing,
-        budget=req.budget,
+    prompt_text = (
+        req.prompt
+        or (
+            f"Analyze completed run {existing.run_id} ({existing.shock_spec.name}) and optimize containment."
+            if existing is not None
+            else None
+        )
     )
-    STORE.save(resp.baseline_run)
-    return resp
+    if not prompt_text:
+        raise HTTPException(status_code=422, detail="Either 'prompt' or 'run_id' is required.")
+    try:
+        return run_gemini_agent(
+            network=STORE.network,
+            prompt=prompt_text,
+            save_run_fn=STORE.save,
+            existing_run=existing,
+            previous_interaction_id=req.previous_interaction_id,
+            budget=req.budget,
+        )
+    except GeminiNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+# ---------- Same-Origin Production Frontend Serving (Cloud Run / Single Container) ----------
+
+
+def _resolve_static_dir() -> Optional[Path]:
+    """Locate built Vite frontend dist/ (Docker /app/static or local ../frontend/dist)."""
+    candidates = [
+        Path(__file__).resolve().parent / "static",
+        Path(__file__).resolve().parent.parent / "frontend" / "dist",
+    ]
+    for path in candidates:
+        if (path / "index.html").is_file():
+            return path.resolve()
+    return None
+
+
+_STATIC_DIR = _resolve_static_dir()
+if _STATIC_DIR is not None:
+    _assets_dir = _STATIC_DIR / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        """Serve built Vite SPA for non-/api routes on the same Cloud Run origin."""
+        if full_path.startswith("api/") or full_path == "api":
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        if full_path:
+            candidate = (_STATIC_DIR / full_path).resolve()
+            if candidate.is_relative_to(_STATIC_DIR) and candidate.is_file():
+                return FileResponse(str(candidate))
+        return FileResponse(str(_STATIC_DIR / "index.html"))

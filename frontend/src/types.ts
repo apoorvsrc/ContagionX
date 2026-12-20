@@ -263,6 +263,12 @@ export interface MonteCarloResponse {
   }[];
 }
 
+export interface HealthResponse {
+  status: string;
+  gemini_configured: boolean;
+  model: string;
+}
+
 export interface NodeCitation {
   run_id: string;
   round: number;
@@ -274,22 +280,28 @@ export interface NodeCitation {
   note: string;
 }
 
-export interface AgentStageOutput {
-  agent: string;
-  tool_used: string;
+export interface ToolCallRecord {
+  name: string;
+  arguments: Record<string, unknown>;
   summary: string;
-  bullets: string[];
-  metrics: Record<string, unknown>;
+  duration_ms: number;
+}
+
+export interface GeminiTelemetry {
+  model: string;
+  interaction_id: string;
+  tools_called: ToolCallRecord[];
+  latency_ms: number;
+  total_tokens: number;
 }
 
 export interface AgentAnalysisResponse {
-  llm_mode: string;
   prompt: string;
-  shock_spec: ShockSpec;
-  baseline_run: RunResult;
-  optimization: CompareResponse;
-  sensitivity_audit: Record<string, unknown>;
-  citations: NodeCitation[];
-  stages: AgentStageOutput[];
+  interaction_id: string;
+  narrative_markdown: string;
   briefing_markdown: string;
+  telemetry: GeminiTelemetry;
+  citations: NodeCitation[];
+  baseline_run?: RunResult | null;
+  optimization?: CompareResponse | null;
 }
